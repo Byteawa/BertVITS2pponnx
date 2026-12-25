@@ -46,6 +46,7 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 - 输出模式：**流式播放**（逐段 NDJSON，边生成边用 Web Audio 播放）或 **全量合成**（一次返回 WAV 后播放）。
 - 合成完成后下方显示**波形**：已播放部分高亮、带进度游标；可直接点击波形任意位置跳转。
 - **播放控制**：播放/暂停按钮、进度条（可拖动跳转）、`mm:ss.s / mm:ss.s` 时间标签；播放结束自动复位，再点播放从头重播。
+- **合成计时与实时因子**：点击合成即开始计时，状态栏实时显示已用秒数（流式模式同时显示已生成音频时长）；完成后波形下方显示「合成耗时 / 音频时长 / RTF / 相对实时倍速」，其中 `RTF = 合成耗时 ÷ 音频时长`，越小越快。
 - 可下载完整 WAV。
 
 ### 4. CLI
@@ -56,6 +57,14 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语�
 # 流式：每段合成完立即写入 WAV
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "很长的文本…" --stream -o workspace/out.wav
 ```
+
+输出末尾附带耗时与实时因子，例如：
+
+```
+Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x realtime)
+```
+
+`RTF = 合成耗时 ÷ 音频时长`（越小越快），`--stream` 时末尾带 `(streamed)`。
 
 | 参数 | 默认 | 说明 |
 |---|---|---|

@@ -28,6 +28,7 @@
     button.play { padding:6px 14px; font-size:13px; }
     .time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
     .play-state { margin-left:auto; color:var(--muted); font-size:12px; }
+    .metrics { margin-top:8px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
     canvas.waveform { display:block; width:100%; height:110px; border-radius:6px; background:#f0f2f6; cursor:pointer; }
     input.seek { width:100%; padding:0; margin:10px 0 0; border:0; background:transparent; accent-color:var(--accent); cursor:pointer; }
   </style>
@@ -82,6 +83,7 @@
     </div>
     <canvas id="waveform" class="waveform"></canvas>
     <input id="seek" class="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+    <div id="metrics" class="metrics"></div>
   </div>
   <audio id="player" preload="auto"></audio>
   <div class="note" id="notice" style="display:none"></div>
@@ -273,6 +275,33 @@ class StreamPlayback {
 
 const waveform = new WaveformView($('waveform'));
 
+/* ---------- 合成计时与实时因子（RTF = 合成耗时 / 音频时长，越小越快） ---------- */
+let synthStart = null;
+let synthElapsed = 0;
+
+function startTiming() {
+  synthStart = performance.now();
+  synthElapsed = 0;
+}
+
+function stopTiming() {
+  if (synthStart === null) return synthElapsed;
+  synthElapsed = (performance.now() - synthStart) / 1000;
+  synthStart = null;
+  return synthElapsed;
+}
+
+function showMetrics(seconds) {
+  const duration = totalDuration();
+  if (!(seconds > 0) || !(duration > 0)) {
+    $('metrics').textContent = '';
+    return;
+  }
+  const rtf = seconds / duration;
+  $('metrics').textContent =
+    `合成耗时 ${seconds.toFixed(2)} s · 音频 ${duration.toFixed(2)} s · RTF ${rtf.toFixed(2)}（${(1 / rtf).toFixed(2)}× 实时）`;
+}
+
 function totalDuration() {
   return Math.max(playback ? playback.duration() : 0, waveform.duration());
 }
@@ -302,6 +331,7 @@ function beginResult() {
   waveform.resize();
   $('seek').value = '0';
   $('time').textContent = `00:00.0 / ${fmtTime(0)}`;
+  $('metrics').textContent = '';
   setPlaying(false, '合成中…');
 }
 
@@ -336,6 +366,11 @@ function tick() {
     if (!seeking) $('seek').value = String(Math.round(ratio * 1000));
     $('time').textContent = `${fmtTime(current)} / ${fmtTime(duration)}`;
     if (!playback.live && duration > 0 && current >= duration - 0.02 && !playback.paused) setPlaying(false, '播放结束');
+  }
+  if (synthStart !== null) {
+    const elapsed = (performance.now() - synthStart) / 1000;
+    const produced = waveform.duration();
+    $('status').textContent = `合成中… ${elapsed.toFixed(1)} s` + (produced > 0 ? `（已生成 ${produced.toFixed(1)} s 音频）` : '');
   }
   requestAnimationFrame(tick);
 }
@@ -417,7 +452,6 @@ async function post(path, body) {
 
 async function runStream(body) {
   const response = await post('/api/stream', body);
-  beginResult();
   playback = new StreamPlayback(audioCtx, sampleRate);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -440,7 +474,6 @@ async function runStream(body) {
         playback.addChunk(floats);
         waveform.append(floats);
         chunkCount++;
-        $('status').textContent = `已生成 ${chunkCount} 段…`;
       } else if (msg.type === 'done') {
         if (msg.sample_rate && msg.sample_rate !== sampleRate) {
           console.warn('sample rate mismatch:', msg.sample_rate, sampleRate);
@@ -459,7 +492,6 @@ async function runFull(body) {
   const response = await post('/api/synthesize', body);
   const blob = await response.blob();
   const floats = wavToFloats(await blob.arrayBuffer());
-  beginResult();
   setDownload(blob);
   const player = $('player');
   if (player.src) URL.revokeObjectURL(player.src);
@@ -493,15 +525,21 @@ $('synth').addEventListener('click', async () => {
   $('status').textContent = '合成中…';
   $('notice').style.display = 'none';
   ensureContext();
+  beginResult();
+  startTiming();
+  let completed = false;
   try {
     const body = payload();
     if ($('mode').value === 'stream') await runStream(body);
     else await runFull(body);
+    completed = true;
   } catch (err) {
     $('status').textContent = '失败';
     $('notice').textContent = String(err.message || err);
     $('notice').style.display = 'block';
   } finally {
+    const elapsed = stopTiming();
+    if (completed) showMetrics(elapsed);
     button.disabled = false;
   }
 });
