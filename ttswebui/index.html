@@ -108,13 +108,15 @@ function fmtTime(seconds) {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 }
 
-/* ---------- 波形视图：按 20ms 分桶增量统计峰值，绘制时映射到画布列 ---------- */
+/* ---------- 波形视图：按 10ms 分桶增量统计峰值，绘制为细圆角竖条（2px 条宽 + 1px 间隔，接近原项目 wavesurfer 风格）---------- */
+const WAVE_BUCKET_SECONDS = 0.01;
+
 class WaveformView {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.rate = sampleRate;
-    this.window = Math.max(1, Math.round(this.rate * 0.02));
+    this.window = Math.max(1, Math.round(this.rate * WAVE_BUCKET_SECONDS));
     this.peaks = [];
     this.totalSamples = 0;
     this.progress = 0;
@@ -124,7 +126,7 @@ class WaveformView {
   }
   reset(rate) {
     this.rate = rate;
-    this.window = Math.max(1, Math.round(rate * 0.02));
+    this.window = Math.max(1, Math.round(rate * WAVE_BUCKET_SECONDS));
     this.peaks = [];
     this.totalSamples = 0;
     this.progress = 0;
@@ -158,30 +160,52 @@ class WaveformView {
   }
   duration() { return this.totalSamples / this.rate; }
   draw() {
-    const ctx = this.ctx, w = this.canvas.width, h = this.canvas.height;
+    const ctx = this.ctx, dpr = this.dpr;
+    const w = this.canvas.width, h = this.canvas.height;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#f0f2f6';
     ctx.fillRect(0, 0, w, h);
+
     const mid = h / 2;
     ctx.fillStyle = '#dfe3ea';
-    ctx.fillRect(0, mid - this.dpr / 2, w, this.dpr);
+    ctx.fillRect(0, Math.round(mid - dpr / 2), w, Math.max(1, Math.round(dpr)));
+
     const peakCount = this.peaks.length;
-    const played = this.progress * w;
-    for (let x = 0; x < w && peakCount > 0; x++) {
-      const from = Math.floor(x * peakCount / w);
-      const to = Math.max(from + 1, Math.floor((x + 1) * peakCount / w));
-      let peak = 0;
-      for (let j = from; j < to && j < peakCount; j++) {
-        if (this.peaks[j] > peak) peak = this.peaks[j];
+    let maxPeak = 0;
+    for (let j = 0; j < peakCount; j++) {
+      if (this.peaks[j] > maxPeak) maxPeak = this.peaks[j];
+    }
+    if (peakCount > 0 && maxPeak > 0) {
+      /* 2 CSS px 条宽 + 1 CSS px 间隔，按设备像素对齐避免模糊 */
+      const barW = Math.max(2, Math.round(2 * dpr));
+      const gap = Math.max(1, Math.round(1 * dpr));
+      const pitch = barW + gap;
+      const bars = Math.max(1, Math.floor((w + gap) / pitch));
+      const played = this.progress * w;
+      const maxAmp = Math.max(1, mid - 3 * dpr);
+      const radius = barW / 2;
+      for (let i = 0; i < bars; i++) {
+        const from = Math.floor(i * peakCount / bars);
+        const to = Math.max(from + 1, Math.floor((i + 1) * peakCount / bars));
+        let peak = 0;
+        for (let j = from; j < to && j < peakCount; j++) {
+          if (this.peaks[j] > peak) peak = this.peaks[j];
+        }
+        if (peak <= 0) continue;
+        const amp = Math.max(0.5 * dpr, (peak / maxPeak) * maxAmp);
+        const x = i * pitch;
+        ctx.fillStyle = (x + barW / 2) <= played ? '#2563eb' : '#9aa7bd';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x, mid - amp, barW, amp * 2, Math.min(radius, amp));
+        else ctx.rect(x, mid - amp, barW, amp * 2);
+        ctx.fill();
       }
-      if (peak <= 0) continue;
-      const amp = Math.max(this.dpr, peak * (h / 2 - 3 * this.dpr));
-      ctx.fillStyle = x <= played ? '#2563eb' : '#9aa7bd';
-      ctx.fillRect(x, mid - amp, 1, amp * 2);
     }
     if (this.progress > 0) {
+      const x = Math.max(0, Math.min(w - 1, Math.round(this.progress * w) - Math.round(dpr / 2)));
       ctx.fillStyle = '#1d4ed8';
-      ctx.fillRect(played - this.dpr / 2, 0, this.dpr, h);
+      ctx.fillRect(x, 0, Math.max(1, Math.round(dpr)), h);
     }
   }
 }

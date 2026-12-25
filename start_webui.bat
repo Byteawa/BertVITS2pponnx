@@ -1,0 +1,31 @@
+@echo off
+setlocal DisableDelayedExpansion
+chcp 65001 >nul
+title BertVITS2pp WebUI
+pushd "%~dp0" || exit /b 1
+
+set "PYTHONHOME="
+set "PYTHONPATH="
+set "PYTHONNOUSERSITE=1"
+set "PYTHONUTF8=1"
+set "HOST=127.0.0.1"
+set "PORT=8080"
+if not "%~1"=="" set "PORT=%~1"
+set "PYTHON=%~dp0python-3.13.10-embed-amd64\python.exe"
+
+if not exist "%PYTHON%" (
+    echo [ERROR] Missing embedded Python: "%PYTHON%"
+    pause
+    popd
+    exit /b 1
+)
+
+echo BertVITS2pp WebUI
+echo   URL: http://%HOST%:%PORT%/
+echo   Press Ctrl+C to stop. Close this window to stop the server.
+echo.
+"%PYTHON%" -X utf8 "ttswebui\server.py" --host %HOST% --port %PORT%
+set "result=%errorlevel%"
+if not "%result%"=="0" pause
+popd
+exit /b %result%

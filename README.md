@@ -8,6 +8,7 @@
 | `ttscore/` | 纯推理核心：会话管理、说话人查表、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、流式写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖） |
+| `start_webui.bat` | Windows 一键启动 WebUI（可选传入端口，默认 `8080`） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
 
@@ -36,6 +37,15 @@ runtime/python/python.exe bertVITS2pponnx/exporter/export_bert.py
 产物：`enc_p.onnx`、`dp.onnx`、`flow.onnx`、`dec.onnx`、`bert.onnx`，以及 `model_config.json`、`audio_config.json`、`speakers.json`、`speaker_embeddings.npy`、`bert_config.json`、`bert_tokenizer.json`。
 
 ### 3. WebUI
+
+直接双击 `start_webui.bat`（也可从命令行运行，第一参数为可选端口，默认 `8080`）：
+
+```bat
+start_webui.bat
+start_webui.bat 18080
+```
+
+等价的手动命令：
 
 ```bash
 python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 8080
