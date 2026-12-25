@@ -1,0 +1,25 @@
+# Pure inference runtime (no PyTorch, no training dependencies)
+numpy>=2.0
+onnxruntime>=1.32
+
+# G2P / text frontend
+jieba
+pypinyin
+ToJyutping
+g2p_en
+nltk
+inflect
+wordsegment
+fast-langdetect
+split-lang
+pyopenjtalk-plus[onnxruntime]
+SudachiPy
+SudachiDict-core
+jamo
+g2pk2
+mecab-python3
+mecab-ko-dic
+
+# BERT fast tokenizer (load tokenizer.json directly, no transformers)
+# 1.x removed offsets/special_tokens_mask from Encoding, which the alignment needs.
+tokenizers>=0.21,<1

@@ -1,0 +1,82 @@
+{
+  "text_encoder": {
+    "n_vocab": 735,
+    "out_channels": 192,
+    "hidden_channels": 192,
+    "filter_channels": 768,
+    "n_heads": 4,
+    "n_layers": 12,
+    "dropout": 0.1,
+    "bert_channels": 1024,
+    "speaker_conditioning_layer": 8,
+    "speaker_channels": 512
+  },
+  "posterior_encoder": {
+    "in_channels": 1025,
+    "out_channels": 192,
+    "hidden_channels": 192,
+    "kernel_size": 5,
+    "dilation_rate": 1,
+    "n_layers": 16,
+    "speaker_channels": 512,
+    "dropout": 0.0
+  },
+  "flow": {
+    "channels": 192,
+    "hidden_channels": 192,
+    "filter_channels": 768,
+    "n_heads": 4,
+    "n_layers": 6,
+    "n_flows": 4,
+    "speaker_channels": 512
+  },
+  "duration_predictor": {
+    "in_channels": 192,
+    "hidden_channels": 128,
+    "filter_channels": 512,
+    "n_heads": 2,
+    "n_layers": 2,
+    "dropout": 0.1,
+    "speaker_channels": 512,
+    "n_flows": 2,
+    "n_post_flows": 2
+  },
+  "generator": {
+    "out_channels": 1,
+    "channels": 72,
+    "latent_dim": 192,
+    "c_mults": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "strides": [
+      2,
+      2,
+      4,
+      4,
+      8
+    ],
+    "activation": "silu",
+    "speaker_channels": 512
+  },
+  "speaker_encoder": {
+    "num_speakers": 1,
+    "input_channels": 1025,
+    "output_channels": 512,
+    "hidden_channels": 128,
+    "kernel_size": 5,
+    "n_attention_heads": 2,
+    "dropout": 0.5,
+    "reference_prob": 0.5,
+    "crop_min_frames": 100,
+    "crop_max_frames": 500
+  },
+  "segment_size": 32,
+  "aligner": {
+    "noise_scale_initial": 0.01,
+    "noise_scale_decay": 2e-06
+  }
+}

@@ -1,0 +1,159 @@
+# BertVITS2pp · ONNX Runtime 推理
+
+父项目 [BertVITS2pp](../) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现。
+
+| 目录 | 内容 |
+|---|---|
+| `models/` | 导出的 ONNX 与配置（`.onnx` / `.npy` 不进 git） |
+| `ttscore/` | 纯推理核心：会话管理、说话人查表、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
+| `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、流式写 WAV） |
+| `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖） |
+| `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
+| `workspace/` | 输出音频等临时产物（不进 git） |
+
+## 快速开始
+
+### 1. 环境
+
+仓库自带内嵌 Python 3.13.10（`python-3.13.10-embed-amd64/`，不进 git；其 `python313._pth` 已把 `.`、`..`、`Lib\site-packages` 加入导入路径并启用 `import site`）。按需重装依赖：
+
+```bash
+python-3.13.10-embed-amd64/python.exe -m pip install -r requirements.txt
+```
+
+> `tokenizers` 锁定 `>=0.21,<1`：1.x 移除了 `Encoding.offsets` / `special_tokens_mask`，token→音素对齐依赖它们。
+
+### 2. 模型文件
+
+`models/*.onnx` 与 `models/*.npy` 被 `.gitignore` 忽略，克隆后需在父项目（有 torch）中重新导出：
+
+```bash
+cd E:/AIengine/BertVITS2pp
+runtime/python/python.exe bertVITS2pponnx/exporter/export_all.py
+runtime/python/python.exe bertVITS2pponnx/exporter/export_bert.py
+```
+
+产物：`enc_p.onnx`、`dp.onnx`、`flow.onnx`、`dec.onnx`、`bert.onnx`，以及 `model_config.json`、`audio_config.json`、`speakers.json`、`speaker_embeddings.npy`、`bert_config.json`、`bert_tokenizer.json`。
+
+### 3. WebUI
+
+```bash
+python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 8080
+```
+
+打开 `http://127.0.0.1:8080`：一个文本框、参考音频占位控件、speaker / language / 输出模式及噪声、语速、seed、切分、停顿参数、合成按钮。
+
+- 输出模式：**流式播放**（逐段 NDJSON，边生成边用 Web Audio 播放）或 **全量合成**（一次返回 WAV 后播放）。
+- 合成完成后下方显示**波形**：已播放部分高亮、带进度游标；可直接点击波形任意位置跳转。
+- **播放控制**：播放/暂停按钮、进度条（可拖动跳转）、`mm:ss.s / mm:ss.s` 时间标签；播放结束自动复位，再点播放从头重播。
+- 可下载完整 WAV。
+
+### 4. CLI
+
+```bash
+# 全量合成
+python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语音合成。" -o workspace/out.wav
+# 流式：每段合成完立即写入 WAV
+python-3.13.10-embed-amd64/python.exe ttscli/main.py "很长的文本…" --stream -o workspace/out.wav
+```
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `text`（位置参数） | — | 待合成文本；省略时需给 `--features` |
+| `-o, --output` | `workspace/output.wav` | 输出 WAV 路径 |
+| `--speaker` | `0` | 说话人 ID 或名字（查 `speakers.json` / `speaker_embeddings.npy`） |
+| `--language` | `chinese` | `chinese` / `english` / `japanese` / `korean` / `auto` |
+| `--exclude-languages` | 空 | `auto` 模式下排除的语言 |
+| `--dictionary` | — | 可选自定义词典 JSONL |
+| `--model-dir` | `models` | ONNX 与配置目录 |
+| `--features` | — | `.npz`（含 `phone_ids`、`bert_features`）跳过前端直接推理 |
+| `--stream` | 关 | 边合成边写 WAV |
+| `--noise-scale` | 0.6 | z_p 采样噪声强度 |
+| `--noise-scale-w` | 0.8 | 时长 SDP 采样噪声强度 |
+| `--length-scale` | 1.0 | 语速（越大越慢） |
+| `--sdp-ratio` | 0.5 | 随机时长分支比例 |
+| `--seed` | `20261225` | 随机种子，默认固定 |
+| `--max-chars` | `75` | 单段强制切分字数上限（1..75） |
+| `--sentence-pause` | `0.2` | 句间停顿（秒） |
+| `--clause-pause` | `0.1` | 分句停顿（秒） |
+
+## HTTP 接口
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /` | 单页 WebUI |
+| `GET /api/health` | `{"model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "notice"}` |
+| `POST /api/synthesize` | JSON 请求体 → `200 audio/wav`（单声道 16-bit 44.1kHz）；错误返回 `{"error": ...}` |
+| `POST /api/stream` | JSON 请求体 → `200 application/x-ndjson` 流 |
+
+`POST` 请求字段（两种接口相同）：
+
+```json
+{
+  "text": "你好",
+  "speaker": 0,
+  "language": "chinese",
+  "noise_scale": 0.6,
+  "noise_scale_w": 0.8,
+  "length_scale": 1.0,
+  "sdp_ratio": 0.5,
+  "seed": 20261225,
+  "max_chars": 75,
+  "sentence_pause": 0.2,
+  "clause_pause": 0.1,
+  "reference_audio": ""
+}
+```
+
+- `seed` 传 `null`（或空字符串）表示随机；省略时默认 `20261225`。
+- `reference_audio` 仅记录文件名，当前不参与推理。
+- `/api/stream` 每行一个 NDJSON：
+  - `{"type":"chunk","index":0,"samples":22050,"pcm16_base64":"..."}`
+  - `{"type":"done","sample_rate":44100,"samples":169000,"notice":"..."}`
+  - 失败：`{"type":"error","message":"..."}`（HTTP 400 / 500）
+
+## 推理链路
+
+```
+文本
+ ├─ TextFrontend（G2P + tokenizers + bert.onnx，延迟加载）
+ │    → phone_ids (N,) / bert_word2ph (N,)；BERT hidden_states[-3] 按 token→音素计数池化 → bert_features (N,1024)
+ ├─ plan_segments：split_text_segments(max_chars ≤ 75) → 每段 (text, boundary_kind, pause_samples)
+ └─ 逐段 BertVITS2ppCore.synthesize_from_features：
+      g = speaker_embeddings[speaker]                       (1,512,1)
+      x, m_p, logs_p, x_mask = enc_p(phone, phone_lengths, bert, g)
+      durations  = dp(x, x_mask, g, noise_sdp, sdp_ratio, noise_scale_w, length_scale)
+      attn, frame_mask = alignment_from_durations(durations, x_mask)   # 纯 numpy
+      z_p = (m_p @ attn + noise_z * exp(logs_p @ attn) * noise_scale) * frame_mask
+      z   = flow(z_p, frame_mask, g, reverse=True)
+      audio = dec(z * frame_mask, g)
+ └─ 段间插入停顿 → 拼接整段波形（float32，44100 Hz）
+```
+
+- `ttscore` 是纯能力层；**分句、停顿拼接、流式或全量策略由 `ttscli` / `ttswebui` 各自实现**（`plan_segments` 只做纯文本切分规划，不碰推理）。
+- 长文本：`max_chars` 硬上限 `MAX_SEGMENT_CHARS = 75`（命令行/接口超过 75 直接报错），每段单独执行 `enc_p → dp → flow → dec`，不会把长文本一次性压进上下文。
+- 前后段停顿：句末边界用 `sentence_pause`，逗号/分号等用 `clause_pause`，最后一段不补停顿。
+- 随机性：`SynthOptions.seed` 默认 `20261225`，单次请求用一个 `np.random.default_rng(seed)` 依序生成 `noise_sdp` 与 `noise_z`；相同文本与参数输出逐样本一致，`seed=None` 退化为随机（Python API / HTTP / WebUI 可传 `null`）。
+
+## 验证
+
+`exporter/` 下的脚本在旧 torch 环境运行，与 PyTorch 逐段对齐：
+
+| 脚本 | 验证内容 | 结果 |
+|---|---|---|
+| `verify_core.py` | `BertVITS2ppCore` vs PyTorch | 波形 `max_abs_err ≈ 3.4e-5`；固定种子逐样本一致；换种子输出变化 |
+| `verify_frontend.py` | 前端 vs 旧 `TextFrontend` | `phone_ids`、`bert_word2ph` 完全一致；`bert_features` ≤ `4.6e-4` |
+| `verify_service.py` | 端到端编排 vs 旧 `BertVITS2ppInference` | 同前端同噪声下 `max_abs_err ≈ 1e-4`；固定种子逐样本一致 |
+
+新环境侧另做过：CLI 全量 vs `--stream`、WebUI 全量 vs 流式、WebUI vs CLI 的 PCM 逐样本一致；无头浏览器交互验证覆盖波形绘制、暂停/恢复、波形与进度条跳转、播放结束与重播；`compileall` 通过且运行时无 `import torch`。
+
+## 已知限制
+
+- **参考音频声线克隆未启用**：旧版 `ReferenceEncoder` 的 `nn.MultiheadAttention` 与谱提取 STFT 尚未导出为 ONNX；WebUI 参考音频控件仅为占位，实际用 speaker 编号合成（`speakers.json` 当前只有 1 个说话人）。
+- 内嵌 `onnxruntime 1.32` 仅提供 `CPUExecutionProvider`；GPU 加速需另装 `onnxruntime-gpu` / `onnxruntime-directml` 并传 `providers`。
+- 声码器与 BERT 均为 FP32；量化 / FP16 尚未启用。
+- `tokenizers` 必须 `<1`（见上）。
+
+## 许可
+
+沿用父项目 BertVITS2pp 的 MIT License（见父目录 `LICENSE`）。前端 G2P 词典资源复制自父项目 `tokenizer/`。

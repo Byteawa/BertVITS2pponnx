@@ -1,0 +1,7 @@
+/python-3.13.10-embed-amd64
+/models/*.onnx
+/models/*.npy
+/workspace/
+__pycache__/
+*.py[cod]
+*.egg-info/

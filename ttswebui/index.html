@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BertVITS2pp ONNX 合成</title>
+  <style>
+    :root { color-scheme: light; --bg:#f6f7f9; --card:#fff; --line:#e3e6eb; --text:#1f2430; --muted:#6b7280; --accent:#2563eb; }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, "Microsoft YaHei", sans-serif; }
+    main { max-width:760px; margin:0 auto; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:24px; }
+    h1 { margin:0 0 4px; font-size:20px; }
+    .sub { color:var(--muted); margin-bottom:18px; font-size:12px; }
+    label { display:block; font-weight:600; margin:12px 0 6px; font-size:13px; }
+    textarea, input, select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:7px; font:inherit; background:#fff; color:var(--text); }
+    textarea { min-height:110px; resize:vertical; }
+    .grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; }
+    .hint { color:var(--muted); font-size:12px; margin-top:6px; }
+    .row { display:flex; align-items:center; gap:12px; margin-top:18px; flex-wrap:wrap; }
+    button { padding:10px 22px; border:0; border-radius:7px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    a.download { display:none; padding:9px 16px; border:1px solid var(--line); border-radius:7px; color:var(--accent); text-decoration:none; font-weight:600; }
+    #status { margin-left:auto; color:var(--muted); font-size:13px; }
+    .note { margin-top:14px; padding:10px 12px; border-radius:7px; background:#fff8e6; border:1px solid #f2dfa8; color:#7a5b00; font-size:12px; }
+    audio { display:none; }
+    .result { display:none; margin-top:18px; padding:14px; border:1px solid var(--line); border-radius:9px; background:#fafbfc; }
+    .result-head { display:flex; align-items:center; gap:12px; margin-bottom:10px; }
+    button.play { padding:6px 14px; font-size:13px; }
+    .time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+    .play-state { margin-left:auto; color:var(--muted); font-size:12px; }
+    canvas.waveform { display:block; width:100%; height:110px; border-radius:6px; background:#f0f2f6; cursor:pointer; }
+    input.seek { width:100%; padding:0; margin:10px 0 0; border:0; background:transparent; accent-color:var(--accent); cursor:pointer; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>BertVITS2pp · ONNX 合成</h1>
+  <div class="sub">纯 ONNX Runtime 推理，长文本按 75 字上限强制切句，逐句合成防止显存溢出。</div>
+
+  <label for="text">合成文本</label>
+  <textarea id="text" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
+
+  <label for="reference-audio">参考音频（占位）</label>
+  <input id="reference-audio" type="file" accept="audio/*">
+  <div class="hint" id="reference-notice">当前模型仅含 1 个说话人，参考音频声线克隆暂未启用，合成将使用下面的 speaker 编号。</div>
+
+  <div class="grid">
+    <div><label for="speaker">speaker</label><input id="speaker" type="number" min="0" value="0"></div>
+    <div><label for="language">language</label>
+      <select id="language">
+        <option value="chinese" selected>chinese</option>
+        <option value="english">english</option>
+        <option value="japanese">japanese</option>
+        <option value="korean">korean</option>
+        <option value="auto">auto</option>
+      </select>
+    </div>
+    <div><label for="mode">输出模式</label>
+      <select id="mode"><option value="stream" selected>流式播放</option><option value="full">全量合成</option></select>
+    </div>
+    <div><label for="noise-scale">noise_scale</label><input id="noise-scale" type="number" step="0.05" min="0" value="0.6"></div>
+    <div><label for="noise-scale-w">noise_scale_w</label><input id="noise-scale-w" type="number" step="0.05" min="0" value="0.8"></div>
+    <div><label for="length-scale">length_scale</label><input id="length-scale" type="number" step="0.05" min="0.1" value="1.0"></div>
+    <div><label for="sdp-ratio">sdp_ratio</label><input id="sdp-ratio" type="number" step="0.05" min="0" max="1" value="0.5"></div>
+    <div><label for="seed">seed（留空随机）</label><input id="seed" type="number" value="20261225"></div>
+    <div><label for="max-chars">强制切分字数（≤75）</label><input id="max-chars" type="number" min="1" max="75" value="75"></div>
+    <div><label for="sentence-pause">句间停顿（秒）</label><input id="sentence-pause" type="number" step="0.05" min="0" value="0.2"></div>
+    <div><label for="clause-pause">分句停顿（秒）</label><input id="clause-pause" type="number" step="0.05" min="0" value="0.1"></div>
+  </div>
+
+  <div class="row">
+    <button id="synth">合成</button>
+    <a id="download" class="download" download="synthesis.wav">下载 WAV</a>
+    <span id="status">就绪</span>
+  </div>
+
+  <div class="result" id="result">
+    <div class="result-head">
+      <button id="play-toggle" class="play" type="button">▶ 播放</button>
+      <span id="time" class="time">00:00.0 / 00:00.0</span>
+      <span id="play-state" class="play-state">就绪</span>
+    </div>
+    <canvas id="waveform" class="waveform"></canvas>
+    <input id="seek" class="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+  </div>
+  <audio id="player" preload="auto"></audio>
+  <div class="note" id="notice" style="display:none"></div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let sampleRate = 44100;
+let audioCtx = null;
+let playback = null;
+let playing = false;
+let seeking = false;
+
+function ensureContext() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function fmtTime(seconds) {
+  const s = Math.max(0, seconds || 0);
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+}
+
+/* ---------- 波形视图：按 20ms 分桶增量统计峰值，绘制时映射到画布列 ---------- */
+class WaveformView {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.rate = sampleRate;
+    this.window = Math.max(1, Math.round(this.rate * 0.02));
+    this.peaks = [];
+    this.totalSamples = 0;
+    this.progress = 0;
+    this.dpr = window.devicePixelRatio || 1;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+  reset(rate) {
+    this.rate = rate;
+    this.window = Math.max(1, Math.round(rate * 0.02));
+    this.peaks = [];
+    this.totalSamples = 0;
+    this.progress = 0;
+    this.draw();
+  }
+  resize() {
+    const w = Math.max(1, Math.floor(this.canvas.clientWidth));
+    const h = Math.max(1, Math.floor(this.canvas.clientHeight));
+    this.dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.round(w * this.dpr);
+    this.canvas.height = Math.round(h * this.dpr);
+    this.draw();
+  }
+  append(floats) {
+    let index = this.totalSamples;
+    for (let i = 0; i < floats.length; i++, index++) {
+      const bin = Math.floor(index / this.window);
+      while (bin >= this.peaks.length) this.peaks.push(0);
+      const value = Math.abs(floats[i]);
+      if (value > this.peaks[bin]) this.peaks[bin] = value;
+    }
+    this.totalSamples += floats.length;
+    this.draw();
+  }
+  setData(floats, rate) { this.reset(rate); this.append(floats); }
+  setProgress(ratio) {
+    const r = Math.max(0, Math.min(1, ratio || 0));
+    if (Math.abs(r - this.progress) < 0.0005) return;
+    this.progress = r;
+    this.draw();
+  }
+  duration() { return this.totalSamples / this.rate; }
+  draw() {
+    const ctx = this.ctx, w = this.canvas.width, h = this.canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#f0f2f6';
+    ctx.fillRect(0, 0, w, h);
+    const mid = h / 2;
+    ctx.fillStyle = '#dfe3ea';
+    ctx.fillRect(0, mid - this.dpr / 2, w, this.dpr);
+    const peakCount = this.peaks.length;
+    const played = this.progress * w;
+    for (let x = 0; x < w && peakCount > 0; x++) {
+      const from = Math.floor(x * peakCount / w);
+      const to = Math.max(from + 1, Math.floor((x + 1) * peakCount / w));
+      let peak = 0;
+      for (let j = from; j < to && j < peakCount; j++) {
+        if (this.peaks[j] > peak) peak = this.peaks[j];
+      }
+      if (peak <= 0) continue;
+      const amp = Math.max(this.dpr, peak * (h / 2 - 3 * this.dpr));
+      ctx.fillStyle = x <= played ? '#2563eb' : '#9aa7bd';
+      ctx.fillRect(x, mid - amp, 1, amp * 2);
+    }
+    if (this.progress > 0) {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(played - this.dpr / 2, 0, this.dpr, h);
+    }
+  }
+}
+
+/* ---------- 播放控制器：两种模式共用同一组方法 ---------- */
+class AudioElementPlayback {
+  constructor(element, rate) { this.el = element; this.rate = rate; this.paused = true; this.live = false; }
+  duration() { return Number.isFinite(this.el.duration) ? this.el.duration : 0; }
+  currentTime() { return this.el.currentTime || 0; }
+  play() { return this.el.play().then(() => { this.paused = false; }); }
+  pause() { this.el.pause(); this.paused = true; }
+  seek(seconds) { this.el.currentTime = Math.max(0, Math.min(seconds, this.duration() || seconds)); }
+}
+
+class StreamPlayback {
+  constructor(ctx, rate) {
+    this.ctx = ctx;
+    this.rate = rate;
+    this.chunks = [];
+    this.offsets = [];
+    this.totalSamples = 0;
+    this.sources = [];
+    this.pending = [];
+    this.startedAt = null;
+    this.playedUntil = 0;
+    this.paused = false;
+    this.live = true;
+  }
+  duration() { return this.totalSamples / this.rate; }
+  currentTime() {
+    if (this.startedAt === null) return 0;
+    return Math.max(0, Math.min(this.ctx.currentTime - this.startedAt, this.duration()));
+  }
+  addChunk(floats) {
+    const offset = this.totalSamples;
+    this.chunks.push(floats);
+    this.offsets.push(offset);
+    this.totalSamples += floats.length;
+    if (this.paused) this.pending.push({ floats, offset });
+    else this.schedule(floats, offset);
+  }
+  schedule(floats, offset) {
+    const start = Math.max(this.playedUntil, this.ctx.currentTime + 0.02);
+    const buffer = this.ctx.createBuffer(1, floats.length, this.rate);
+    buffer.copyToChannel(floats, 0);
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.ctx.destination);
+    source.start(start);
+    this.sources.push(source);
+    this.playedUntil = start + floats.length / this.rate;
+    if (this.startedAt === null) this.startedAt = start;
+  }
+  play() {
+    if (!this.paused) return Promise.resolve();
+    this.paused = false;
+    return this.ctx.resume().then(() => {
+      for (const item of this.pending) this.schedule(item.floats, item.offset);
+      this.pending = [];
+    });
+  }
+  pause() {
+    if (this.paused) return;
+    this.paused = true;
+    this.ctx.suspend();
+  }
+  seek(seconds) {
+    const target = Math.max(0, Math.min(seconds, this.duration()));
+    const startSample = Math.floor(target * this.rate);
+    for (const source of this.sources) { try { source.stop(); } catch (e) { /* already stopped */ } }
+    this.sources = [];
+    this.pending = [];
+    let when = this.ctx.currentTime + 0.03;
+    for (let i = 0; i < this.chunks.length; i++) {
+      const from = this.offsets[i], chunk = this.chunks[i];
+      if (from + chunk.length <= startSample) continue;
+      const sub = chunk.subarray(Math.max(0, startSample - from));
+      const buffer = this.ctx.createBuffer(1, sub.length, this.rate);
+      buffer.copyToChannel(sub, 0);
+      const source = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.ctx.destination);
+      source.start(when);
+      this.sources.push(source);
+      when += sub.length / this.rate;
+    }
+    this.playedUntil = when;
+    this.startedAt = this.ctx.currentTime + 0.03 - target;
+  }
+}
+
+const waveform = new WaveformView($('waveform'));
+
+function totalDuration() {
+  return Math.max(playback ? playback.duration() : 0, waveform.duration());
+}
+
+function setPlaying(value, label) {
+  if (playing === value && !label) return;
+  playing = value;
+  $('play-toggle').textContent = value ? '⏸ 暂停' : '▶ 播放';
+  $('play-state').textContent = label || (value ? '播放中' : '已暂停');
+}
+
+function stopPlayback() {
+  if (playback instanceof StreamPlayback) {
+    for (const source of playback.sources) { try { source.stop(); } catch (e) { /* already stopped */ } }
+    playback.sources = [];
+    if (playback.paused && audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  } else if (playback instanceof AudioElementPlayback) {
+    playback.el.pause();
+  }
+  playback = null;
+}
+
+function beginResult() {
+  stopPlayback();
+  $('result').style.display = 'block';
+  waveform.reset(sampleRate);
+  waveform.resize();
+  $('seek').value = '0';
+  $('time').textContent = `00:00.0 / ${fmtTime(0)}`;
+  setPlaying(false, '合成中…');
+}
+
+function togglePlay() {
+  if (!playback) return;
+  const duration = totalDuration();
+  const finished = !playback.live && duration > 0 && playback.currentTime() >= duration - 0.05;
+  if (playback.paused || finished) {
+    if (finished) playback.seek(0);
+    setPlaying(true);
+    Promise.resolve(playback.play()).catch(() => setPlaying(false, '点击播放'));
+  } else {
+    playback.pause();
+    setPlaying(false);
+  }
+}
+
+function seekTo(ratio) {
+  if (!playback) return;
+  const r = Math.max(0, Math.min(1, ratio));
+  playback.seek(r * totalDuration());
+  waveform.setProgress(r);
+  $('time').textContent = `${fmtTime(r * totalDuration())} / ${fmtTime(totalDuration())}`;
+}
+
+function tick() {
+  if (playback) {
+    const duration = totalDuration();
+    const current = Math.min(playback.currentTime(), duration);
+    const ratio = duration > 0 ? current / duration : 0;
+    waveform.setProgress(ratio);
+    if (!seeking) $('seek').value = String(Math.round(ratio * 1000));
+    $('time').textContent = `${fmtTime(current)} / ${fmtTime(duration)}`;
+    if (!playback.live && duration > 0 && current >= duration - 0.02 && !playback.paused) setPlaying(false, '播放结束');
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ---------- 编解码与请求 ---------- */
+function payload() {
+  return {
+    text: $('text').value,
+    speaker: $('speaker').value,
+    language: $('language').value,
+    noise_scale: +$('noise-scale').value,
+    noise_scale_w: +$('noise-scale-w').value,
+    length_scale: +$('length-scale').value,
+    sdp_ratio: +$('sdp-ratio').value,
+    seed: $('seed').value === '' ? null : +$('seed').value,
+    max_chars: +$('max-chars').value,
+    sentence_pause: +$('sentence-pause').value,
+    clause_pause: +$('clause-pause').value,
+    reference_audio: $('reference-audio').files[0]?.name || ''
+  };
+}
+
+function pcm16ToFloat(base64) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const ints = new Int16Array(bytes.buffer);
+  const floats = new Float32Array(ints.length);
+  for (let i = 0; i < ints.length; i++) floats[i] = ints[i] / 32768.0;
+  return floats;
+}
+
+function wavToFloats(buffer) {
+  const view = new DataView(buffer);
+  const count = Math.max(0, Math.floor((buffer.byteLength - 44) / 2));
+  const floats = new Float32Array(count);
+  for (let i = 0; i < count; i++) floats[i] = view.getInt16(44 + i * 2, true) / 32768.0;
+  return floats;
+}
+
+function wavBlob(chunks, rate) {
+  const length = chunks.reduce((sum, c) => sum + c.length, 0);
+  const buffer = new ArrayBuffer(44 + length * 2);
+  const view = new DataView(buffer);
+  const write = (offset, str) => { for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i)); };
+  write(0, 'RIFF'); view.setUint32(4, 36 + length * 2, true); write(8, 'WAVE');
+  write(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  write(36, 'data'); view.setUint32(40, length * 2, true);
+  let offset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      const s = Math.max(-1, Math.min(1, chunk[i]));
+      view.setInt16(offset, s < 0 ? s * 32768 : s * 32767, true);
+      offset += 2;
+    }
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+function setDownload(blob) {
+  const link = $('download');
+  if (link.href) URL.revokeObjectURL(link.href);
+  link.href = URL.createObjectURL(blob);
+  link.style.display = 'inline-block';
+}
+
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(err.message || err.error || '请求失败');
+  }
+  return response;
+}
+
+async function runStream(body) {
+  const response = await post('/api/stream', body);
+  beginResult();
+  playback = new StreamPlayback(audioCtx, sampleRate);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '', chunkCount = 0;
+  const pcmChunks = [];
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let index;
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.type === 'error') throw new Error(msg.message);
+      if (msg.type === 'chunk') {
+        const floats = pcm16ToFloat(msg.pcm16_base64);
+        pcmChunks.push(floats);
+        playback.addChunk(floats);
+        waveform.append(floats);
+        chunkCount++;
+        $('status').textContent = `已生成 ${chunkCount} 段…`;
+      } else if (msg.type === 'done') {
+        if (msg.sample_rate && msg.sample_rate !== sampleRate) {
+          console.warn('sample rate mismatch:', msg.sample_rate, sampleRate);
+        }
+        if (msg.notice) { $('notice').textContent = msg.notice; $('notice').style.display = 'block'; }
+        playback.live = false;
+      }
+    }
+  }
+  setPlaying(true);
+  setDownload(wavBlob(pcmChunks, sampleRate));
+  $('status').textContent = `完成：${chunkCount} 段`;
+}
+
+async function runFull(body) {
+  const response = await post('/api/synthesize', body);
+  const blob = await response.blob();
+  const floats = wavToFloats(await blob.arrayBuffer());
+  beginResult();
+  setDownload(blob);
+  const player = $('player');
+  if (player.src) URL.revokeObjectURL(player.src);
+  player.src = URL.createObjectURL(blob);
+  playback = new AudioElementPlayback(player, sampleRate);
+  waveform.setData(floats, sampleRate);
+  setPlaying(true);
+  Promise.resolve(playback.play()).catch(() => setPlaying(false, '点击播放'));
+  $('status').textContent = `完成：${(blob.size / 2 / sampleRate).toFixed(2)} 秒`;
+}
+
+fetch('/api/health').then(r => r.json()).then(info => {
+  sampleRate = info.sample_rate;
+  waveform.reset(sampleRate);
+  $('max-chars').max = String(info.max_segment_chars);
+}).catch(() => {});
+
+$('play-toggle').addEventListener('click', togglePlay);
+$('waveform').addEventListener('click', (event) => {
+  const rect = event.currentTarget.getBoundingClientRect();
+  seekTo((event.clientX - rect.left) / rect.width);
+});
+$('seek').addEventListener('pointerdown', () => { seeking = true; });
+window.addEventListener('pointerup', () => { seeking = false; });
+$('seek').addEventListener('input', () => seekTo(+$('seek').value / 1000));
+$('player').addEventListener('ended', () => setPlaying(false, '播放结束'));
+
+$('synth').addEventListener('click', async () => {
+  const button = $('synth');
+  button.disabled = true;
+  $('status').textContent = '合成中…';
+  $('notice').style.display = 'none';
+  ensureContext();
+  try {
+    const body = payload();
+    if ($('mode').value === 'stream') await runStream(body);
+    else await runFull(body);
+  } catch (err) {
+    $('status').textContent = '失败';
+    $('notice').textContent = String(err.message || err);
+    $('notice').style.display = 'block';
+  } finally {
+    button.disabled = false;
+  }
+});
+
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

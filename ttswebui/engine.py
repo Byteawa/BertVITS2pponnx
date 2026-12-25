@@ -1,0 +1,109 @@
+"""WebUI-owned segmentation, frontend scheduling and streaming strategy."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from ttscore import DEFAULT_SEED, MAX_SEGMENT_CHARS, BertVITS2ppCore, SynthOptions, plan_segments
+from ttscore.config import DEFAULT_MODEL_DIR
+from ttscore.frontend.text import TextFrontend
+
+REFERENCE_AUDIO_NOTICE = "参考音频声线克隆暂未启用：当前模型仅含 1 个说话人，实际使用 speaker 合成。"
+
+
+@dataclass(frozen=True)
+class WebUIOptions:
+    speaker: int | str = 0
+    language: str = "chinese"
+    exclude_languages: tuple[str, ...] = ()
+    noise_scale: float = 0.6
+    noise_scale_w: float = 0.8
+    length_scale: float = 1.0
+    sdp_ratio: float = 0.5
+    seed: int | None = DEFAULT_SEED
+    max_chars: int = MAX_SEGMENT_CHARS
+    sentence_pause: float = 0.2
+    clause_pause: float = 0.1
+    reference_audio: str = field(default="", repr=False)
+
+    @classmethod
+    def from_payload(cls, payload: dict) -> WebUIOptions:
+        if not isinstance(payload, dict):
+            raise ValueError("Request body must be a JSON object")
+        speaker = payload.get("speaker", 0)
+        if isinstance(speaker, str) and speaker.strip().isdecimal():
+            speaker = int(speaker.strip())
+        exclude = payload.get("exclude_languages", ())
+        if isinstance(exclude, str):
+            exclude = tuple(part.strip() for part in exclude.split(",") if part.strip())
+        seed = payload.get("seed", DEFAULT_SEED)
+        if seed in ("", None):
+            seed = None
+        return cls(
+            speaker=speaker,
+            language=str(payload.get("language", "chinese")),
+            exclude_languages=tuple(exclude),
+            noise_scale=float(payload.get("noise_scale", 0.6)),
+            noise_scale_w=float(payload.get("noise_scale_w", 0.8)),
+            length_scale=float(payload.get("length_scale", 1.0)),
+            sdp_ratio=float(payload.get("sdp_ratio", 0.5)),
+            seed=int(seed) if seed is not None else None,
+            max_chars=int(payload.get("max_chars", MAX_SEGMENT_CHARS)),
+            sentence_pause=float(payload.get("sentence_pause", 0.2)),
+            clause_pause=float(payload.get("clause_pause", 0.1)),
+            reference_audio=str(payload.get("reference_audio", "")),
+        )
+
+    def synth_options(self) -> SynthOptions:
+        return SynthOptions(
+            noise_scale=self.noise_scale,
+            noise_scale_w=self.noise_scale_w,
+            length_scale=self.length_scale,
+            sdp_ratio=self.sdp_ratio,
+            seed=self.seed,
+        )
+
+
+class WebUISynthesizer:
+    """Hold WebUI-specific streaming/full synthesis strategy on top of pure core."""
+
+    def __init__(self, model_dir: str | Path | None = None, *, core: BertVITS2ppCore | None = None) -> None:
+        self.core = core if core is not None else BertVITS2ppCore(model_dir or DEFAULT_MODEL_DIR)
+        self._frontend: TextFrontend | None = None
+
+    @property
+    def frontend(self) -> TextFrontend:
+        if self._frontend is None:
+            self._frontend = TextFrontend(self.core.config.model_dir, sessions=self.core.sessions)
+        return self._frontend
+
+    def iter_chunks(self, text: str, options: WebUIOptions) -> Iterator[np.ndarray]:
+        """Yield float32 waveform chunks (speech + silence) segment by segment."""
+        synth = options.synth_options()
+        plans = plan_segments(
+            text, max_chars=options.max_chars, language=options.language,
+            sample_rate=self.core.config.sample_rate,
+            sentence_pause=options.sentence_pause, clause_pause=options.clause_pause,
+        )
+        rows = self.frontend.encode_batch(
+            [plan.text for plan in plans], [options.language] * len(plans),
+            exclude_languages=options.exclude_languages,
+        )
+        rng = np.random.default_rng(synth.seed)
+        for plan, row in zip(plans, rows, strict=True):
+            phones = np.asarray(row["phone_ids"], dtype=np.int64)
+            counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
+            bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)
+            yield self.core.synthesize_from_features(
+                phones, bert, speaker=options.speaker, options=synth, rng=rng
+            )
+            if plan.pause_samples:
+                yield np.zeros(plan.pause_samples, dtype=np.float32)
+
+    def synthesize(self, text: str, options: WebUIOptions) -> np.ndarray:
+        chunks = list(self.iter_chunks(text, options))
+        return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)

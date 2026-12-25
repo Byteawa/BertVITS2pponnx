@@ -1,0 +1,34 @@
+"""Pure capability layer for BertVITS2pp ONNX inference.
+
+Core accepts encoded features and returns waveforms; text segmentation and
+streaming/full synthesis strategies belong to frontends (CLI, WebUI, server).
+"""
+
+from .config import DEFAULT_MODEL_DIR, RuntimeConfig, load_config
+from .pipeline import (
+    DEFAULT_SEED,
+    BertVITS2ppCore,
+    SynthOptions,
+    alignment_from_durations,
+    expand_prior,
+)
+from .segmentation import MAX_SEGMENT_CHARS, SegmentPlan, plan_segments
+from .sessions import GENERATOR_SHARDS, OnnxSessions
+from .speaker import SpeakerBank
+
+__all__ = [
+    "DEFAULT_MODEL_DIR",
+    "DEFAULT_SEED",
+    "GENERATOR_SHARDS",
+    "MAX_SEGMENT_CHARS",
+    "BertVITS2ppCore",
+    "OnnxSessions",
+    "RuntimeConfig",
+    "SegmentPlan",
+    "SpeakerBank",
+    "SynthOptions",
+    "alignment_from_durations",
+    "expand_prior",
+    "load_config",
+    "plan_segments",
+]
