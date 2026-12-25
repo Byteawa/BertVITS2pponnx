@@ -1,6 +1,6 @@
 # BertVITS2pp · ONNX Runtime 推理
 
-父项目 [BertVITS2pp](../) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现。
+父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现。
 
 | 目录 | 内容 |
 |---|---|
@@ -45,7 +45,7 @@ start_webui.bat
 start_webui.bat 18081
 ```
 
-> 默认不用 `8080`：若浏览器以前访问过 `http://127.0.0.1:8080` 上的其他 WebUI（如 llama.cpp），其 Service Worker 会从缓存拦截该源，导致看到旧界面并不断请求 `/props`、`/tools` 等接口。可在浏览器开发者工具「应用 → 存储」中清除 `127.0.0.1:8080` 的站点数据，或直接使用脚本默认的 `18080`。
+> 默认不用 `8080`：若浏览器以前访问过 `http://127.0.0.1:8080` 上的其他 WebUI（如 llama.cpp），其 Service Worker 会从缓存拦截该源，导致看到旧界面并不断请求 `/props`、`/tools` 等接口。可在浏览器开发者工具「应用 → 存储」中清除该源的站点数据，或直接使用脚本默认的 `18080`；另外本服务对未知路径的 404 响应会带 `Clear-Site-Data`，浏览器的旧 Service Worker 在下一次请求后会被自动清理并重载。
 
 等价的手动命令：
 

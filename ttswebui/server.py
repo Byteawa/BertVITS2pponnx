@@ -32,6 +32,18 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_not_found(self) -> None:
+        """Answer unknown paths and evict stale service workers from older apps on this origin."""
+        body = json.dumps({"error": "Not found"}).encode("utf-8")
+        self.send_response(404)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Clear-Site-Data", '"cache", "storage", "executionContexts"')
         self.end_headers()
         self.wfile.write(body)
 
@@ -47,6 +59,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
         elif self.path == "/api/health":
@@ -58,19 +71,20 @@ class WebUIHandler(BaseHTTPRequestHandler):
                 "notice": REFERENCE_AUDIO_NOTICE,
             })
         else:
-            self._send_json({"error": "Not found"}, status=404)
+            self._send_not_found()
 
     def do_POST(self) -> None:
+        if self.path not in ("/api/synthesize", "/api/stream"):
+            self._send_not_found()
+            return
         try:
             payload = self._read_payload()
             text = payload.get("text", "")
             options = WebUIOptions.from_payload(payload)
             if self.path == "/api/synthesize":
                 self._handle_full(text, options)
-            elif self.path == "/api/stream":
-                self._handle_stream(text, options)
             else:
-                self._send_json({"error": "Not found"}, status=404)
+                self._handle_stream(text, options)
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
             message = str(exc)
             if self.path == "/api/stream":
