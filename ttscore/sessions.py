@@ -11,7 +11,7 @@ import onnxruntime as ort
 from .config import DEFAULT_MODEL_DIR
 
 GENERATOR_SHARDS = ("enc_p", "dp", "flow", "dec")
-OPTIONAL_SHARDS = ("bert",)
+OPTIONAL_SHARDS = ("bert", "reference_encoder")
 ALL_SHARDS = GENERATOR_SHARDS + OPTIONAL_SHARDS
 
 
@@ -61,6 +61,10 @@ class OnnxSessions:
     @property
     def bert(self) -> ort.InferenceSession:
         return self.get("bert")
+
+    @property
+    def reference_encoder(self) -> ort.InferenceSession:
+        return self.get("reference_encoder")
 
     def load(self, name: str) -> ort.InferenceSession:
         """Create (or replace) a session for one exported shard."""

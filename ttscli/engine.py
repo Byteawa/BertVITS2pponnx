@@ -44,12 +44,14 @@ class CLISynthesizer:
         language: str = "chinese",
         exclude_languages=(),
         options: SynthOptions | None = None,
+        reference_audio: str | Path | None = None,
         max_chars: int = 75,
         sentence_pause: float = 0.2,
         clause_pause: float = 0.1,
     ) -> Iterator[np.ndarray]:
         """Yield float32 waveform chunks (speech + pause silence) in order."""
         opts = options if options is not None else self.core.options
+        speaker_embedding = self.core.embed_reference(reference_audio) if reference_audio is not None else None
         plans = plan_segments(
             text, max_chars=max_chars, language=language,
             sample_rate=self.core.config.sample_rate,
@@ -65,7 +67,8 @@ class CLISynthesizer:
             counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
             bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)
             yield self.core.synthesize_from_features(
-                phones, bert, speaker=speaker, options=opts, rng=rng
+                phones, bert, speaker=speaker, speaker_embedding=speaker_embedding,
+                options=opts, rng=rng,
             )
             if plan.pause_samples:
                 yield np.zeros(plan.pause_samples, dtype=np.float32)

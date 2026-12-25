@@ -15,9 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ttscore import MAX_SEGMENT_CHARS
 from ttscore.config import DEFAULT_MODEL_DIR
-from ttswebui.engine import REFERENCE_AUDIO_NOTICE, WebUIOptions, WebUISynthesizer
+from ttswebui.engine import WebUIOptions, WebUISynthesizer
 
 INDEX_PATH = Path(__file__).resolve().parent / "index.html"
+MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 
 class WebUIHandler(BaseHTTPRequestHandler):
@@ -49,7 +50,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _read_payload(self) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0 or length > 1024 * 1024:
+        if length <= 0 or length > MAX_REQUEST_BYTES:
             raise ValueError("Invalid request body length")
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
@@ -67,8 +68,8 @@ class WebUIHandler(BaseHTTPRequestHandler):
                 "model_dir": str(self.model_dir),
                 "sample_rate": self.synthesizer.core.config.sample_rate,
                 "max_segment_chars": MAX_SEGMENT_CHARS,
-                "reference_audio_supported": False,
-                "notice": REFERENCE_AUDIO_NOTICE,
+                "reference_audio_supported": self.synthesizer.reference_audio_supported,
+                "notice": self.synthesizer.reference_notice,
             })
         else:
             self._send_not_found()
@@ -119,6 +120,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self.wfile.write(header + pcm)
 
     def _handle_stream(self, text: str, options: WebUIOptions) -> None:
+        chunks = self.synthesizer.iter_chunks(text, options)
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
@@ -126,7 +128,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         rate = self.synthesizer.core.config.sample_rate
         total = 0
-        for index, chunk in enumerate(self.synthesizer.iter_chunks(text, options)):
+        for index, chunk in enumerate(chunks):
             pcm = np.rint(np.clip(chunk, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
             total += chunk.size
             line = json.dumps({
@@ -136,7 +138,8 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self.wfile.write(line.encode("utf-8"))
             self.wfile.flush()
         done = json.dumps({
-            "type": "done", "sample_rate": rate, "samples": total, "notice": REFERENCE_AUDIO_NOTICE,
+            "type": "done", "sample_rate": rate, "samples": total,
+            "notice": self.synthesizer.reference_notice,
         }, ensure_ascii=False) + "\n"
         self.wfile.write(done.encode("utf-8"))
         self.wfile.flush()

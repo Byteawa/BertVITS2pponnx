@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,7 +14,8 @@ from ttscore import DEFAULT_SEED, MAX_SEGMENT_CHARS, BertVITS2ppCore, SynthOptio
 from ttscore.config import DEFAULT_MODEL_DIR
 from ttscore.frontend.text import TextFrontend
 
-REFERENCE_AUDIO_NOTICE = "参考音频声线克隆暂未启用：当前模型仅含 1 个说话人，实际使用 speaker 合成。"
+REFERENCE_AUDIO_NOTICE = "当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。"
+REFERENCE_AUDIO_READY_NOTICE = "已启用参考音频克隆：上传一段参考音频即可使用其声线合成；未上传时使用 speaker 编号。"
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,8 @@ class WebUIOptions:
     sentence_pause: float = 0.2
     clause_pause: float = 0.1
     reference_audio: str = field(default="", repr=False)
+    reference_pcm16: str = field(default="", repr=False)
+    reference_sample_rate: int = 44100
 
     @classmethod
     def from_payload(cls, payload: dict) -> WebUIOptions:
@@ -56,6 +61,8 @@ class WebUIOptions:
             sentence_pause=float(payload.get("sentence_pause", 0.2)),
             clause_pause=float(payload.get("clause_pause", 0.1)),
             reference_audio=str(payload.get("reference_audio", "")),
+            reference_pcm16=str(payload.get("reference_pcm16", "") or ""),
+            reference_sample_rate=int(payload.get("reference_sample_rate") or 44100),
         )
 
     def synth_options(self) -> SynthOptions:
@@ -81,28 +88,56 @@ class WebUISynthesizer:
             self._frontend = TextFrontend(self.core.config.model_dir, sessions=self.core.sessions)
         return self._frontend
 
+    @property
+    def reference_audio_supported(self) -> bool:
+        return self.core.config.shard_path("reference_encoder").is_file()
+
+    @property
+    def reference_notice(self) -> str:
+        return REFERENCE_AUDIO_READY_NOTICE if self.reference_audio_supported else REFERENCE_AUDIO_NOTICE
+
+    def _reference_embedding(self, options: WebUIOptions) -> np.ndarray | None:
+        if not options.reference_pcm16:
+            return None
+        if not self.reference_audio_supported:
+            raise ValueError("Reference audio cloning requires models/reference_encoder.onnx")
+        try:
+            raw = base64.b64decode(options.reference_pcm16, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("reference_pcm16 is not valid base64") from exc
+        if not raw or len(raw) % 2:
+            raise ValueError("reference_pcm16 must contain 16-bit PCM samples")
+        waveform = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        return self.core.embed_reference(waveform, sample_rate=options.reference_sample_rate)
+
     def iter_chunks(self, text: str, options: WebUIOptions) -> Iterator[np.ndarray]:
         """Yield float32 waveform chunks (speech + silence) segment by segment."""
-        synth = options.synth_options()
-        plans = plan_segments(
-            text, max_chars=options.max_chars, language=options.language,
-            sample_rate=self.core.config.sample_rate,
-            sentence_pause=options.sentence_pause, clause_pause=options.clause_pause,
-        )
-        rows = self.frontend.encode_batch(
-            [plan.text for plan in plans], [options.language] * len(plans),
-            exclude_languages=options.exclude_languages,
-        )
-        rng = np.random.default_rng(synth.seed)
-        for plan, row in zip(plans, rows, strict=True):
-            phones = np.asarray(row["phone_ids"], dtype=np.int64)
-            counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
-            bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)
-            yield self.core.synthesize_from_features(
-                phones, bert, speaker=options.speaker, options=synth, rng=rng
+        speaker_embedding = self._reference_embedding(options)
+
+        def generate() -> Iterator[np.ndarray]:
+            synth = options.synth_options()
+            plans = plan_segments(
+                text, max_chars=options.max_chars, language=options.language,
+                sample_rate=self.core.config.sample_rate,
+                sentence_pause=options.sentence_pause, clause_pause=options.clause_pause,
             )
-            if plan.pause_samples:
-                yield np.zeros(plan.pause_samples, dtype=np.float32)
+            rows = self.frontend.encode_batch(
+                [plan.text for plan in plans], [options.language] * len(plans),
+                exclude_languages=options.exclude_languages,
+            )
+            rng = np.random.default_rng(synth.seed)
+            for plan, row in zip(plans, rows, strict=True):
+                phones = np.asarray(row["phone_ids"], dtype=np.int64)
+                counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
+                bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)
+                yield self.core.synthesize_from_features(
+                    phones, bert, speaker=options.speaker, speaker_embedding=speaker_embedding,
+                    options=synth, rng=rng,
+                )
+                if plan.pause_samples:
+                    yield np.zeros(plan.pause_samples, dtype=np.float32)
+
+        return generate()
 
     def synthesize(self, text: str, options: WebUIOptions) -> np.ndarray:
         chunks = list(self.iter_chunks(text, options))

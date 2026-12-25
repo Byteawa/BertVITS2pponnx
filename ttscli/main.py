@@ -29,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dictionary", help="Optional pronunciation dictionary JSONL")
     parser.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR), help="Directory with exported ONNX models")
     parser.add_argument("--features", help="Optional .npz with phone_ids and bert_features (skip frontend)")
+    parser.add_argument("--reference-audio", help="Reference WAV for voice cloning (PCM 8/16/24/32-bit, up to 30s)")
     parser.add_argument("--stream", action="store_true", help="Write WAV incrementally as segments complete")
     parser.add_argument("--noise-scale", type=float, default=0.6)
     parser.add_argument("--noise-scale-w", type=float, default=0.8)
@@ -67,9 +68,11 @@ def main(argv=None) -> int:
     if args.features is not None:
         core = BertVITS2ppCore(args.model_dir, options=options)
         started = time.perf_counter()
+        speaker_embedding = core.embed_reference(args.reference_audio) if args.reference_audio else None
         with np.load(args.features) as bundle:
             waveform = core.synthesize_from_features(
-                bundle["phone_ids"], bundle["bert_features"], speaker=args.speaker, options=options
+                bundle["phone_ids"], bundle["bert_features"], speaker=args.speaker,
+                speaker_embedding=speaker_embedding, options=options,
             )
         write_wav(args.output, waveform, core.config.sample_rate)
         elapsed = time.perf_counter() - started
@@ -79,7 +82,7 @@ def main(argv=None) -> int:
     synth = CLISynthesizer(args.model_dir, dictionary_path=args.dictionary)
     kwargs = dict(
         speaker=args.speaker, language=args.language, exclude_languages=args.exclude_languages,
-        options=options, max_chars=args.max_chars,
+        options=options, reference_audio=args.reference_audio, max_chars=args.max_chars,
         sentence_pause=args.sentence_pause, clause_pause=args.clause_pause,
     )
     started = time.perf_counter()

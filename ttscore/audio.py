@@ -18,9 +18,20 @@ def read_wav(source: str | Path | bytes, *, target_rate: int | None = None) -> t
         channels = wav.getnchannels()
         width = wav.getsampwidth()
         frames = wav.readframes(wav.getnframes())
-    if width != 2:
-        raise ValueError(f"Expected 16-bit PCM WAV, got sample width {width}")
-    samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+    raw = frames
+    if width == 1:
+        samples = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+    elif width == 2:
+        samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    elif width == 3:
+        bytes24 = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+        ints = bytes24[:, 0] | (bytes24[:, 1] << 8) | (bytes24[:, 2] << 16)
+        ints = np.where(ints >= 0x800000, ints - 0x1000000, ints)
+        samples = ints.astype(np.float32) / 8388608.0
+    elif width == 4:
+        samples = np.frombuffer(raw, dtype="<i4").astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f"Unsupported PCM sample width: {width} bytes")
     if channels > 1:
         samples = samples.reshape(-1, channels).mean(axis=1)
     elif channels != 1:

@@ -1,11 +1,11 @@
 # BertVITS2pp · ONNX Runtime 推理
 
-父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现。
+父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传参考音频克隆声线。
 
 | 目录 | 内容 |
 |---|---|
 | `models/` | 导出的 ONNX 与配置（`.onnx` / `.npy` 不进 git） |
-| `ttscore/` | 纯推理核心：会话管理、说话人查表、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
+| `ttscore/` | 纯推理核心：会话管理、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、流式写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖） |
 | `start_webui.bat` | Windows 一键启动 WebUI（可选传入端口，默认 `18080`） |
@@ -32,9 +32,10 @@ python-3.13.10-embed-amd64/python.exe -m pip install -r requirements.txt
 cd E:/AIengine/BertVITS2pp
 runtime/python/python.exe bertVITS2pponnx/exporter/export_all.py
 runtime/python/python.exe bertVITS2pponnx/exporter/export_bert.py
+runtime/python/python.exe bertVITS2pponnx/exporter/export_reference.py
 ```
 
-产物：`enc_p.onnx`、`dp.onnx`、`flow.onnx`、`dec.onnx`、`bert.onnx`，以及 `model_config.json`、`audio_config.json`、`speakers.json`、`speaker_embeddings.npy`、`bert_config.json`、`bert_tokenizer.json`。
+产物：`enc_p.onnx`、`dp.onnx`、`flow.onnx`、`dec.onnx`、`bert.onnx`、`reference_encoder.onnx`，以及 `model_config.json`、`audio_config.json`、`speakers.json`、`speaker_embeddings.npy`、`bert_config.json`、`bert_tokenizer.json`、`reference_config.json`。
 
 ### 3. WebUI
 
@@ -53,9 +54,10 @@ start_webui.bat 18081
 python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080
 ```
 
-打开 `http://127.0.0.1:18080`：一个文本框、参考音频占位控件、speaker / language / 输出模式及噪声、语速、seed、切分、停顿参数、合成按钮。
+打开 `http://127.0.0.1:18080`：一个文本框、参考音频克隆控件、speaker / language / 输出模式及噪声、语速、seed、切分、停顿参数、合成按钮。
 
 - 输出模式：**流式播放**（逐段 NDJSON，边生成边用 Web Audio 播放）或 **全量合成**（一次返回 WAV 后播放）。
+- **声线克隆**：选择一段参考音频（建议 3~10 秒清晰单人语音，最长 30 秒），浏览器解码并重采样为 44.1kHz 单声道后随请求发送 PCM16；合成时使用参考音频声纹。不选择时使用 `speaker` 编号；点击「清除」可恢复为 speaker 编号。支持浏览器能解码的格式（WAV / MP3 / FLAC 等）。
 - 合成完成后下方显示**波形**：已播放部分高亮、带进度游标；可直接点击波形任意位置跳转。
 - **播放控制**：播放/暂停按钮、进度条（可拖动跳转）、`mm:ss.s / mm:ss.s` 时间标签；播放结束自动复位，再点播放从头重播。
 - **合成计时与实时因子**：点击合成即开始计时，状态栏实时显示已用秒数（流式模式同时显示已生成音频时长）；完成后波形下方显示「合成耗时 / 音频时长 / RTF / 相对实时倍速」，其中 `RTF = 合成耗时 ÷ 音频时长`，越小越快。
@@ -68,6 +70,9 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语音合成。" -o workspace/out.wav
 # 流式：每段合成完立即写入 WAV
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "很长的文本…" --stream -o workspace/out.wav
+# 参考音频克隆（PCM WAV，最长 30 秒）
+python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语音合成。" \
+  --reference-audio reference.wav -o workspace/clone.wav
 ```
 
 输出末尾附带耗时与实时因子，例如：
@@ -88,6 +93,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | `--dictionary` | — | 可选自定义词典 JSONL |
 | `--model-dir` | `models` | ONNX 与配置目录 |
 | `--features` | — | `.npz`（含 `phone_ids`、`bert_features`）跳过前端直接推理 |
+| `--reference-audio` | — | 参考音频 WAV 路径（PCM 8/16/24/32-bit，最长 30 秒），用于声线克隆 |
 | `--stream` | 关 | 边合成边写 WAV |
 | `--noise-scale` | 0.6 | z_p 采样噪声强度 |
 | `--noise-scale-w` | 0.8 | 时长 SDP 采样噪声强度 |
@@ -103,7 +109,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 单页 WebUI |
-| `GET /api/health` | `{"model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "notice"}` |
+| `GET /api/health` | `{"model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "notice"}`；存在 `reference_encoder.onnx` 时 `reference_audio_supported=true` |
 | `POST /api/synthesize` | JSON 请求体 → `200 audio/wav`（单声道 16-bit 44.1kHz）；错误返回 `{"error": ...}` |
 | `POST /api/stream` | JSON 请求体 → `200 application/x-ndjson` 流 |
 
@@ -122,12 +128,14 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
   "max_chars": 75,
   "sentence_pause": 0.2,
   "clause_pause": 0.1,
-  "reference_audio": ""
+  "reference_audio": "",
+  "reference_pcm16": null,
+  "reference_sample_rate": 44100
 }
 ```
 
 - `seed` 传 `null`（或空字符串）表示随机；省略时默认 `20261225`。
-- `reference_audio` 仅记录文件名，当前不参与推理。
+- 参考音频克隆：`reference_pcm16` 为单声道 16-bit little-endian PCM 的 base64 字符串，`reference_sample_rate` 为对应采样率（可省略，默认 44100）；最大 30 秒，请求体上限 16 MiB。`reference_audio` 仅作文件名/标签记录。两者为空或不传时按 `speaker` 编号合成。
 - `/api/stream` 每行一个 NDJSON：
   - `{"type":"chunk","index":0,"samples":22050,"pcm16_base64":"..."}`
   - `{"type":"done","sample_rate":44100,"samples":169000,"notice":"..."}`
@@ -140,8 +148,11 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
  ├─ TextFrontend（G2P + tokenizers + bert.onnx，延迟加载）
  │    → phone_ids (N,) / bert_word2ph (N,)；BERT hidden_states[-3] 按 token→音素计数池化 → bert_features (N,1024)
  ├─ plan_segments：split_text_segments(max_chars ≤ 75) → 每段 (text, boundary_kind, pause_samples)
+ ├─ 可选参考音频克隆：
+ │    reference audio → log_linear_spectrogram（NumPy：reflect pad + Hann STFT + log clamp）
+ │                    → [1,T,1025] + mask → reference_encoder.onnx → g (1,512,1)
  └─ 逐段 BertVITS2ppCore.synthesize_from_features：
-      g = speaker_embeddings[speaker]                       (1,512,1)
+      g = 参考音频声纹 embedding（若提供）否则 speaker_embeddings[speaker]   (1,512,1)
       x, m_p, logs_p, x_mask = enc_p(phone, phone_lengths, bert, g)
       durations  = dp(x, x_mask, g, noise_sdp, sdp_ratio, noise_scale_w, length_scale)
       attn, frame_mask = alignment_from_durations(durations, x_mask)   # 纯 numpy
@@ -165,12 +176,14 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | `verify_core.py` | `BertVITS2ppCore` vs PyTorch | 波形 `max_abs_err ≈ 3.4e-5`；固定种子逐样本一致；换种子输出变化 |
 | `verify_frontend.py` | 前端 vs 旧 `TextFrontend` | `phone_ids`、`bert_word2ph` 完全一致；`bert_features` ≤ `4.6e-4` |
 | `verify_service.py` | 端到端编排 vs 旧 `BertVITS2ppInference` | 同前端同噪声下 `max_abs_err ≈ 1e-4`；固定种子逐样本一致 |
+| `export_reference.py` | 参考音频编码器导出 + 与 PyTorch 对齐 | `reference_encoder.onnx`（2.46 MB）；T=64/130 时 `g` 误差 ≤ `3e-7` |
+| `verify_reference.py` | NumPy 参考音频谱 + 声纹 vs 旧 `SpecExtractor` / `SpeakerEncoder` | 谱 `max_abs_err ≈ 3e-3`（log 域），声纹 `max_abs_err ≈ 5.4e-7`，cosine=1.0 |
 
-新环境侧另做过：CLI 全量 vs `--stream`、WebUI 全量 vs 流式、WebUI vs CLI 的 PCM 逐样本一致；无头浏览器交互验证覆盖波形绘制、暂停/恢复、波形与进度条跳转、播放结束与重播；`compileall` 通过且运行时无 `import torch`。
+新环境侧另做过：CLI 全量 vs `--stream`、WebUI 全量 vs 流式、WebUI vs CLI 的 PCM 逐样本一致；接入参考音频后三者仍逐样本一致且固定种子可复现；无头浏览器交互验证覆盖波形绘制、暂停/恢复、波形与进度条跳转、播放结束与重播、参考音频上传/解码/清除；`compileall` 通过且运行时无 `import torch`。
 
 ## 已知限制
 
-- **参考音频声线克隆未启用**：旧版 `ReferenceEncoder` 的 `nn.MultiheadAttention` 与谱提取 STFT 尚未导出为 ONNX；WebUI 参考音频控件仅为占位，实际用 speaker 编号合成（`speakers.json` 当前只有 1 个说话人）。
+- **参考音频克隆**为单段参考音频（未做多段混合与区间裁剪）；建议 3~10 秒清晰单人语音，最长 30 秒；克隆效果取决于参考音频是否接近训练数据分布。WebUI 由浏览器解码并重采样为 44.1k 单声道（支持 WAV/MP3/FLAC 等浏览器格式），CLI 支持 PCM 8/16/24/32-bit WAV（其他格式需先转 WAV）；CLI 使用线性重采样，与旧版 torchaudio 重采样可能有细微差异。
 - 内嵌 `onnxruntime 1.32` 仅提供 `CPUExecutionProvider`；GPU 加速需另装 `onnxruntime-gpu` / `onnxruntime-directml` 并传 `providers`。
 - 声码器与 BERT 均为 FP32；量化 / FP16 尚未启用。
 - `tokenizers` 必须 `<1`（见上）。

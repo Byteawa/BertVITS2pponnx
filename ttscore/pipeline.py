@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import load_config
+from .reference import MAX_REFERENCE_SECONDS, load_reference_embedding
 from .sessions import OnnxSessions
 from .speaker import SpeakerBank
 
@@ -72,6 +73,15 @@ class BertVITS2ppCore:
         self.sessions = sessions if sessions is not None else OnnxSessions(self.config.model_dir)
         self.speakers = speakers if speakers is not None else SpeakerBank.from_dir(self.config.model_dir)
         self.options = options if options is not None else SynthOptions()
+
+    def embed_reference(
+        self,
+        source: str | Path | bytes | np.ndarray,
+        *,
+        sample_rate: int | None = None,
+    ) -> np.ndarray:
+        """Encode a reference WAV/waveform into a [1, 512, 1] speaker embedding."""
+        return load_reference_embedding(self, source, sample_rate=sample_rate)
 
     def synthesize_from_features(
         self,

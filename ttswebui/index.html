@@ -26,6 +26,10 @@
     .result { display:none; margin-top:18px; padding:14px; border:1px solid var(--line); border-radius:9px; background:#fafbfc; }
     .result-head { display:flex; align-items:center; gap:12px; margin-bottom:10px; }
     button.play { padding:6px 14px; font-size:13px; }
+    button.secondary { padding:8px 14px; background:#fff; color:var(--text); border:1px solid var(--line); font-weight:500; }
+    button.secondary:hover { background:#f6f7f9; }
+    .ref-row { display:flex; align-items:center; gap:8px; }
+    .ref-row input { flex:1; min-width:0; }
     .time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
     .play-state { margin-left:auto; color:var(--muted); font-size:12px; }
     .metrics { margin-top:8px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
@@ -41,9 +45,12 @@
   <label for="text">合成文本</label>
   <textarea id="text" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
 
-  <label for="reference-audio">参考音频（占位）</label>
-  <input id="reference-audio" type="file" accept="audio/*">
-  <div class="hint" id="reference-notice">当前模型仅含 1 个说话人，参考音频声线克隆暂未启用，合成将使用下面的 speaker 编号。</div>
+  <label for="reference-audio">参考音频（声线克隆）</label>
+  <div class="ref-row">
+    <input id="reference-audio" type="file" accept="audio/*">
+    <button id="clear-reference" class="secondary" type="button" style="display:none">清除</button>
+  </div>
+  <div class="hint" id="reference-notice">上传参考音频可克隆声线（建议 3~10 秒，最长 30 秒）；未选择时使用下面的 speaker 编号。</div>
 
   <div class="grid">
     <div><label for="speaker">speaker</label><input id="speaker" type="number" min="0" value="0"></div>
@@ -96,6 +103,12 @@ let audioCtx = null;
 let playback = null;
 let playing = false;
 let seeking = false;
+const MAX_REFERENCE_SECONDS = 30;
+let referenceFile = null;
+let referencePcm = null;
+let referenceTask = Promise.resolve();
+let referenceSeq = 0;
+let referenceNoticeDefault = $('reference-notice').textContent;
 
 function ensureContext() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -401,7 +414,7 @@ function tick() {
 
 /* ---------- 编解码与请求 ---------- */
 function payload() {
-  return {
+  const body = {
     text: $('text').value,
     speaker: $('speaker').value,
     language: $('language').value,
@@ -413,8 +426,62 @@ function payload() {
     max_chars: +$('max-chars').value,
     sentence_pause: +$('sentence-pause').value,
     clause_pause: +$('clause-pause').value,
-    reference_audio: $('reference-audio').files[0]?.name || ''
+    reference_audio: referencePcm ? referencePcm.name : ''
   };
+  if (referencePcm) {
+    body.reference_pcm16 = referencePcm.base64;
+    body.reference_sample_rate = referencePcm.sampleRate;
+  }
+  return body;
+}
+
+/* ---------- 参考音频：浏览器解码/重采样为 44.1k 单声道 PCM16，交给服务端提取声纹 ---------- */
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function decodeReference(file, seq) {
+  $('reference-notice').textContent = `正在解码参考音频：${file.name}…`;
+  const rate = sampleRate || 44100;
+  const decodeCtx = new OfflineAudioContext(1, 1, rate);
+  const decoded = await decodeCtx.decodeAudioData(await file.arrayBuffer());
+  if (seq !== referenceSeq) return;
+  const totalFrames = Math.max(1, Math.floor(MAX_REFERENCE_SECONDS * rate));
+  const frames = Math.min(decoded.length, totalFrames);
+  const mono = new Float32Array(frames);
+  for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+    const data = decoded.getChannelData(ch);
+    for (let i = 0; i < frames; i++) mono[i] += data[i];
+  }
+  const scale = 1 / decoded.numberOfChannels;
+  const pcm = new Int16Array(frames);
+  for (let i = 0; i < frames; i++) {
+    const v = Math.max(-1, Math.min(1, mono[i] * scale));
+    pcm[i] = Math.round(v < 0 ? v * 32768 : v * 32767);
+  }
+  referencePcm = {
+    name: file.name,
+    base64: bytesToBase64(new Uint8Array(pcm.buffer)),
+    sampleRate: rate,
+    seconds: frames / rate
+  };
+  const trimmed = decoded.length > frames ? '，已截取前 30 秒' : '';
+  $('reference-notice').textContent = `参考音频：${file.name}（${referencePcm.seconds.toFixed(2)} 秒${trimmed}），合成时将使用其声线。`;
+}
+
+function resetReference() {
+  referenceSeq++;
+  referenceFile = null;
+  referencePcm = null;
+  referenceTask = Promise.resolve();
+  $('reference-audio').value = '';
+  $('clear-reference').style.display = 'none';
+  $('reference-notice').textContent = referenceNoticeDefault;
 }
 
 function pcm16ToFloat(base64) {
@@ -531,7 +598,34 @@ fetch('/api/health').then(r => r.json()).then(info => {
   sampleRate = info.sample_rate;
   waveform.reset(sampleRate);
   $('max-chars').max = String(info.max_segment_chars);
+  if (info.notice) {
+    referenceNoticeDefault = info.notice;
+    if (!referencePcm) $('reference-notice').textContent = referenceNoticeDefault;
+  }
+  if (!info.reference_audio_supported) {
+    $('reference-audio').disabled = true;
+    $('clear-reference').style.display = 'none';
+  }
 }).catch(() => {});
+
+$('reference-audio').addEventListener('change', () => {
+  const file = $('reference-audio').files[0] || null;
+  const seq = ++referenceSeq;
+  referenceFile = file;
+  referencePcm = null;
+  $('clear-reference').style.display = file ? 'inline-block' : 'none';
+  if (!file) {
+    referenceTask = Promise.resolve();
+    $('reference-notice').textContent = referenceNoticeDefault;
+    return;
+  }
+  referenceTask = decodeReference(file, seq).catch((err) => {
+    if (seq !== referenceSeq) return;
+    referencePcm = null;
+    $('reference-notice').textContent = `参考音频解码失败：${err.message || err}`;
+  });
+});
+$('clear-reference').addEventListener('click', resetReference);
 
 $('play-toggle').addEventListener('click', togglePlay);
 $('waveform').addEventListener('click', (event) => {
@@ -553,6 +647,10 @@ $('synth').addEventListener('click', async () => {
   startTiming();
   let completed = false;
   try {
+    await referenceTask;
+    if (referenceFile && !referencePcm) {
+      throw new Error('参考音频解码失败：请重新选择文件，或点击「清除」后改用 speaker 编号。');
+    }
     const body = payload();
     if ($('mode').value === 'stream') await runStream(body);
     else await runFull(body);

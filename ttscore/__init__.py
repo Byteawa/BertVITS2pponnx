@@ -12,6 +12,7 @@ from .pipeline import (
     alignment_from_durations,
     expand_prior,
 )
+from .reference import MAX_REFERENCE_SECONDS, log_linear_spectrogram, reference_embedding
 from .segmentation import MAX_SEGMENT_CHARS, SegmentPlan, plan_segments
 from .sessions import GENERATOR_SHARDS, OnnxSessions
 from .speaker import SpeakerBank
@@ -20,6 +21,7 @@ __all__ = [
     "DEFAULT_MODEL_DIR",
     "DEFAULT_SEED",
     "GENERATOR_SHARDS",
+    "MAX_REFERENCE_SECONDS",
     "MAX_SEGMENT_CHARS",
     "BertVITS2ppCore",
     "OnnxSessions",
@@ -30,5 +32,7 @@ __all__ = [
     "alignment_from_durations",
     "expand_prior",
     "load_config",
+    "log_linear_spectrogram",
     "plan_segments",
+    "reference_embedding",
 ]
