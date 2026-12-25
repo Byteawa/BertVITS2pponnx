@@ -14,8 +14,34 @@ from ttscore import DEFAULT_SEED, MAX_SEGMENT_CHARS, BertVITS2ppCore, SynthOptio
 from ttscore.config import DEFAULT_MODEL_DIR
 from ttscore.frontend.text import TextFrontend
 
+REFERENCES_DIR = Path(__file__).resolve().parent.parent / "references"
+REFERENCE_AUDIO_SUFFIXES = (".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus")
+
 REFERENCE_AUDIO_NOTICE = "当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。"
-REFERENCE_AUDIO_READY_NOTICE = "已启用参考音频克隆：上传一段参考音频即可使用其声线合成；未上传时使用 speaker 编号。"
+REFERENCE_AUDIO_READY_NOTICE = "已启用参考音频克隆：上传参考音频或从 references 目录选择已有文件即可使用其声线合成；未选择时使用 speaker 编号。"
+
+
+def list_reference_files(directory: str | Path | None = None) -> list[dict]:
+    """List candidate reference audio files in the project's references folder."""
+    root = Path(directory) if directory is not None else REFERENCES_DIR
+    if not root.is_dir():
+        return []
+    files = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name.lower()):
+        if path.is_file() and not path.name.startswith(".") and path.suffix.lower() in REFERENCE_AUDIO_SUFFIXES:
+            files.append({"name": path.name, "size": path.stat().st_size})
+    return files
+
+
+def resolve_reference_file(name: str, directory: str | Path | None = None) -> Path:
+    """Resolve a bare filename inside the references folder, rejecting path traversal."""
+    root = (Path(directory) if directory is not None else REFERENCES_DIR).resolve()
+    if not name or Path(name).name != name:
+        raise ValueError("Invalid reference audio name")
+    path = (root / name).resolve()
+    if path.parent != root or not path.is_file() or path.suffix.lower() not in REFERENCE_AUDIO_SUFFIXES:
+        raise ValueError(f"Reference audio not found: {name}")
+    return path
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 # BertVITS2pp · ONNX Runtime 推理
 
-父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传参考音频克隆声线。
+父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 选择参考音频克隆声线。
 
 | 目录 | 内容 |
 |---|---|
@@ -10,6 +10,7 @@
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖） |
 | `start_webui.bat` | Windows 一键启动 WebUI（可选传入端口，默认 `18080`） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
+| `references/` | 本地参考音频目录：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框选择 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
 
 ## 快速开始
@@ -58,6 +59,7 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 
 - 输出模式：**流式播放**（逐段 NDJSON，边生成边用 Web Audio 播放）或 **全量合成**（一次返回 WAV 后播放）。
 - **声线克隆**：选择一段参考音频（建议 3~10 秒清晰单人语音，最长 30 秒），浏览器解码并重采样为 44.1kHz 单声道后随请求发送 PCM16；合成时使用参考音频声纹。不选择时使用 `speaker` 编号；点击「清除」可恢复为 speaker 编号。支持浏览器能解码的格式（WAV / MP3 / FLAC 等）。
+  - 两种来源：本地文件选择框上传，或在下方下拉框直接选择 `references/` 目录里的已有音频（如 `Colombia.wav`）；新增/删除文件后点「刷新列表」更新。
 - 合成完成后下方显示**波形**：已播放部分高亮、带进度游标；可直接点击波形任意位置跳转。
 - **播放控制**：播放/暂停按钮、进度条（可拖动跳转）、`mm:ss.s / mm:ss.s` 时间标签；播放结束自动复位，再点播放从头重播。
 - **合成计时与实时因子**：点击合成即开始计时，状态栏实时显示已用秒数（流式模式同时显示已生成音频时长）；完成后波形下方显示「合成耗时 / 音频时长 / RTF / 相对实时倍速」，其中 `RTF = 合成耗时 ÷ 音频时长`，越小越快。
@@ -72,7 +74,7 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语�
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "很长的文本…" --stream -o workspace/out.wav
 # 参考音频克隆（PCM WAV，最长 30 秒）
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语音合成。" \
-  --reference-audio reference.wav -o workspace/clone.wav
+  --reference-audio references/Colombia.wav -o workspace/clone.wav
 ```
 
 输出末尾附带耗时与实时因子，例如：
@@ -109,7 +111,9 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 单页 WebUI |
-| `GET /api/health` | `{"model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "notice"}`；存在 `reference_encoder.onnx` 时 `reference_audio_supported=true` |
+| `GET /api/health` | `{"model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice"}`；存在 `reference_encoder.onnx` 时 `reference_audio_supported=true` |
+| `GET /api/references` | `{"dir", "files": [{"name", "size"}]}`：列出 `references/` 目录下可用的参考音频（`.wav/.mp3/.flac/.ogg/.m4a/.aac/.opus`） |
+| `GET /api/reference?name=<文件名>` | 返回 `references/` 中对应音频的原始字节；仅接受裸文件名，路径穿越或不存在返回 404 |
 | `POST /api/synthesize` | JSON 请求体 → `200 audio/wav`（单声道 16-bit 44.1kHz）；错误返回 `{"error": ...}` |
 | `POST /api/stream` | JSON 请求体 → `200 application/x-ndjson` 流 |
 
@@ -135,7 +139,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 ```
 
 - `seed` 传 `null`（或空字符串）表示随机；省略时默认 `20261225`。
-- 参考音频克隆：`reference_pcm16` 为单声道 16-bit little-endian PCM 的 base64 字符串，`reference_sample_rate` 为对应采样率（可省略，默认 44100）；最大 30 秒，请求体上限 16 MiB。`reference_audio` 仅作文件名/标签记录。两者为空或不传时按 `speaker` 编号合成。
+- 参考音频克隆：`reference_pcm16` 为单声道 16-bit little-endian PCM 的 base64 字符串，`reference_sample_rate` 为对应采样率（可省略，默认 44100）；最大 30 秒，请求体上限 16 MiB。`reference_audio` 仅作文件名/标签记录（WebUI 从 `references/` 选择时就是该文件名，由前端读取 `/api/reference` 后解码成 PCM 再提交，推理接口不变）。两者为空或不传时按 `speaker` 编号合成。
 - `/api/stream` 每行一个 NDJSON：
   - `{"type":"chunk","index":0,"samples":22050,"pcm16_base64":"..."}`
   - `{"type":"done","sample_rate":44100,"samples":169000,"notice":"..."}`

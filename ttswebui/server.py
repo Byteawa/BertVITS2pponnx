@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import mimetypes
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 
@@ -15,7 +17,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ttscore import MAX_SEGMENT_CHARS
 from ttscore.config import DEFAULT_MODEL_DIR
-from ttswebui.engine import WebUIOptions, WebUISynthesizer
+from ttswebui.engine import (
+    REFERENCES_DIR,
+    WebUIOptions,
+    WebUISynthesizer,
+    list_reference_files,
+    resolve_reference_file,
+)
 
 INDEX_PATH = Path(__file__).resolve().parent / "index.html"
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
@@ -54,8 +62,26 @@ class WebUIHandler(BaseHTTPRequestHandler):
             raise ValueError("Invalid request body length")
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
+    def _handle_reference_file(self, query: str) -> None:
+        params = parse_qs(query)
+        name = (params.get("name") or [""])[0]
+        try:
+            path = resolve_reference_file(name)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, status=404)
+            return
+        body = path.read_bytes()
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:
-        if self.path in ("/", "/index.html"):
+        parsed = urlsplit(self.path)
+        if parsed.path in ("/", "/index.html"):
             body = INDEX_PATH.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -63,14 +89,19 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
-        elif self.path == "/api/health":
+        elif parsed.path == "/api/health":
             self._send_json({
                 "model_dir": str(self.model_dir),
                 "sample_rate": self.synthesizer.core.config.sample_rate,
                 "max_segment_chars": MAX_SEGMENT_CHARS,
                 "reference_audio_supported": self.synthesizer.reference_audio_supported,
+                "reference_dir": str(REFERENCES_DIR),
                 "notice": self.synthesizer.reference_notice,
             })
+        elif parsed.path == "/api/references":
+            self._send_json({"dir": str(REFERENCES_DIR), "files": list_reference_files()})
+        elif parsed.path == "/api/reference":
+            self._handle_reference_file(parsed.query)
         else:
             self._send_not_found()
 

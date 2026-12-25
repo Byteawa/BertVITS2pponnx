@@ -29,7 +29,8 @@
     button.secondary { padding:8px 14px; background:#fff; color:var(--text); border:1px solid var(--line); font-weight:500; }
     button.secondary:hover { background:#f6f7f9; }
     .ref-row { display:flex; align-items:center; gap:8px; }
-    .ref-row input { flex:1; min-width:0; }
+    .ref-row input, .ref-row select { flex:1; min-width:0; }
+    .ref-row + .ref-row { margin-top:8px; }
     .time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
     .play-state { margin-left:auto; color:var(--muted); font-size:12px; }
     .metrics { margin-top:8px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
@@ -49,6 +50,12 @@
   <div class="ref-row">
     <input id="reference-audio" type="file" accept="audio/*">
     <button id="clear-reference" class="secondary" type="button" style="display:none">清除</button>
+  </div>
+  <div class="ref-row">
+    <select id="reference-select" aria-label="选择已有参考音频">
+      <option value="">从 references 目录选择已有参考音频…</option>
+    </select>
+    <button id="refresh-references" class="secondary" type="button">刷新列表</button>
   </div>
   <div class="hint" id="reference-notice">上传参考音频可克隆声线（建议 3~10 秒，最长 30 秒）；未选择时使用下面的 speaker 编号。</div>
 
@@ -108,6 +115,7 @@ let referenceFile = null;
 let referencePcm = null;
 let referenceTask = Promise.resolve();
 let referenceSeq = 0;
+let referenceFromLibrary = false;
 let referenceNoticeDefault = $('reference-notice').textContent;
 
 function ensureContext() {
@@ -478,10 +486,70 @@ function resetReference() {
   referenceSeq++;
   referenceFile = null;
   referencePcm = null;
+  referenceFromLibrary = false;
   referenceTask = Promise.resolve();
   $('reference-audio').value = '';
+  $('reference-select').value = '';
   $('clear-reference').style.display = 'none';
   $('reference-notice').textContent = referenceNoticeDefault;
+}
+
+/* ---------- references 目录：列出已有参考音频并从服务端读取 ---------- */
+function formatSize(bytes) {
+  if (!(bytes > 0)) return '0 B';
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+async function loadReferenceList(keepSelection = true) {
+  const select = $('reference-select');
+  const previous = keepSelection ? select.value : '';
+  try {
+    const info = await fetch('/api/references').then(r => r.json());
+    const files = info && Array.isArray(info.files) ? info.files : [];
+    select.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = files.length
+      ? `从 references 选择已有参考音频（${files.length} 个）…`
+      : 'references 目录暂无参考音频';
+    select.appendChild(placeholder);
+    for (const item of files) {
+      const option = document.createElement('option');
+      option.value = item.name;
+      option.textContent = `${item.name}（${formatSize(item.size)}）`;
+      select.appendChild(option);
+    }
+    if (previous && files.some(item => item.name === previous)) select.value = previous;
+  } catch (err) {
+    console.warn('load references failed:', err);
+  }
+}
+
+function selectLibraryReference(name) {
+  const seq = ++referenceSeq;
+  referenceFromLibrary = true;
+  referenceFile = { name };
+  referencePcm = null;
+  $('reference-audio').value = '';
+  $('clear-reference').style.display = 'inline-block';
+  $('reference-notice').textContent = `正在读取参考音频：${name}…`;
+  referenceTask = (async () => {
+    const response = await fetch(`/api/reference?name=${encodeURIComponent(name)}`);
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    if (seq !== referenceSeq) return;
+    const file = new File([blob], name, { type: blob.type || 'audio/wav' });
+    referenceFile = file;
+    await decodeReference(file, seq);
+  })().catch((err) => {
+    if (seq !== referenceSeq) return;
+    referencePcm = null;
+    $('reference-notice').textContent = `参考音频读取失败：${err.message || err}`;
+  });
 }
 
 function pcm16ToFloat(base64) {
@@ -604,13 +672,17 @@ fetch('/api/health').then(r => r.json()).then(info => {
   }
   if (!info.reference_audio_supported) {
     $('reference-audio').disabled = true;
+    $('reference-select').disabled = true;
     $('clear-reference').style.display = 'none';
   }
+  loadReferenceList(false);
 }).catch(() => {});
 
 $('reference-audio').addEventListener('change', () => {
   const file = $('reference-audio').files[0] || null;
   const seq = ++referenceSeq;
+  referenceFromLibrary = false;
+  $('reference-select').value = '';
   referenceFile = file;
   referencePcm = null;
   $('clear-reference').style.display = file ? 'inline-block' : 'none';
@@ -625,6 +697,15 @@ $('reference-audio').addEventListener('change', () => {
     $('reference-notice').textContent = `参考音频解码失败：${err.message || err}`;
   });
 });
+$('reference-select').addEventListener('change', () => {
+  const name = $('reference-select').value;
+  if (!name) {
+    if (referenceFromLibrary) resetReference();
+    return;
+  }
+  selectLibraryReference(name);
+});
+$('refresh-references').addEventListener('click', () => loadReferenceList());
 $('clear-reference').addEventListener('click', resetReference);
 
 $('play-toggle').addEventListener('click', togglePlay);
