@@ -8,7 +8,7 @@
 | `ttscore/` | 纯推理核心：会话管理、说话人查表、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、流式写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖） |
-| `start_webui.bat` | Windows 一键启动 WebUI（可选传入端口，默认 `8080`） |
+| `start_webui.bat` | Windows 一键启动 WebUI（可选传入端口，默认 `18080`） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
 
@@ -38,20 +38,22 @@ runtime/python/python.exe bertVITS2pponnx/exporter/export_bert.py
 
 ### 3. WebUI
 
-直接双击 `start_webui.bat`（也可从命令行运行，第一参数为可选端口，默认 `8080`）：
+直接双击 `start_webui.bat`（也可从命令行运行，第一参数为可选端口，默认 `18080`；若该端口也被占用，可换一个端口，例如 `start_webui.bat 18081`）：
 
 ```bat
 start_webui.bat
-start_webui.bat 18080
+start_webui.bat 18081
 ```
+
+> 默认不用 `8080`：若浏览器以前访问过 `http://127.0.0.1:8080` 上的其他 WebUI（如 llama.cpp），其 Service Worker 会从缓存拦截该源，导致看到旧界面并不断请求 `/props`、`/tools` 等接口。可在浏览器开发者工具「应用 → 存储」中清除 `127.0.0.1:8080` 的站点数据，或直接使用脚本默认的 `18080`。
 
 等价的手动命令：
 
 ```bash
-python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 8080
+python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080
 ```
 
-打开 `http://127.0.0.1:8080`：一个文本框、参考音频占位控件、speaker / language / 输出模式及噪声、语速、seed、切分、停顿参数、合成按钮。
+打开 `http://127.0.0.1:18080`：一个文本框、参考音频占位控件、speaker / language / 输出模式及噪声、语速、seed、切分、停顿参数、合成按钮。
 
 - 输出模式：**流式播放**（逐段 NDJSON，边生成边用 Web Audio 播放）或 **全量合成**（一次返回 WAV 后播放）。
 - 合成完成后下方显示**波形**：已播放部分高亮、带进度游标；可直接点击波形任意位置跳转。
