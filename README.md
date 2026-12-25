@@ -25,6 +25,16 @@ python-3.13.10-embed-amd64/python.exe -m pip install -r requirements.txt
 
 > `tokenizers` 锁定 `>=0.21,<1`：1.x 移除了 `Encoding.offsets` / `special_tokens_mask`，token→音素对齐依赖它们。
 
+#### 语言识别模型（`auto` 模式）
+
+完整版 fastText 语言检测模型 `lid.176.bin`（约 125 MB）超过 GitHub 单文件 100 MB 限制，**不纳入 git 仓库**（已在 `.gitignore` 中忽略，含下载过程中的 `.part` / `.lock` / `.last-failure` 文件）。`language=auto` 时按以下顺序处理：
+
+1. 若 `ttscore/frontend/tokenizer/gpt_sovits_tokenizer/resources/fast_langdetect/lid.176.bin` 已存在且 SHA-256 正确，直接使用；
+2. 否则首次使用时后台自动从 `https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin` 下载并做 SHA-256 校验，保存到上述路径（设置环境变量 `BERTVITS2PP_LID_OFFLINE=1` 可禁用自动下载）；
+3. 下载失败或尚未完成时，回退到 `fast_langdetect` 自带的轻量版 `lid.176.ftz`（约 0.9 MB），不影响中/英/日/韩基本识别，只是精度略低。
+
+也可手动下载 `lid.176.bin` 放到上述路径后重启进程；`chinese` / `english` / `japanese` / `korean` 等显式语言模式不需要该模型。
+
 ### 2. 模型文件
 
 `models/*.onnx` 与 `models/*.npy` 被 `.gitignore` 忽略，克隆后需在父项目（有 torch）中重新导出：
