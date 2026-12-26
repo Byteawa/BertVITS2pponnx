@@ -209,6 +209,32 @@
     .metrics { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
     #player { display: none; }
 
+    /* ---------- queue / job lists ---------- */
+    .queue-card .card-title { margin-bottom: 4px; }
+    .job-section + .job-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .job-sec-head { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; font-size: 12.5px; font-weight: 600; }
+    .job-sec-head .count { font-size: 11.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .job-list { display: flex; flex-direction: column; gap: 6px; }
+    .job-empty { color: var(--faint); font-size: 12px; padding: 2px 0 2px 16px; }
+    .job-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); min-width: 0; }
+    .job-row .job-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .job-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .job-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .job-row.running { background: var(--panel-2); }
+    .job-row.done.selectable { cursor: pointer; }
+    .job-row.done.selectable:hover { border-color: var(--line-strong); background: var(--panel-2); }
+    .job-row.done.selectable:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .job-row.done.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .job-row.failed { background: var(--bad-soft); border-color: transparent; }
+    .job-row.failed .job-meta { color: var(--bad); }
+    .job-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+    .job-actions .btn { height: 26px; padding: 0 8px; font-size: 12px; }
+    .job-actions .btn.danger { color: var(--bad); border-color: transparent; background: transparent; }
+    .job-actions .btn.danger:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
+    @media (max-width: 640px) {
+      .job-meta { gap: 2px 8px; }
+    }
+
     /* ---------- footer ---------- */
     .statusbar { margin-top: auto; border-top: 1px solid var(--line); background: var(--panel); }
     .statusbar-inner { max-width: 1180px; margin: 0 auto; padding: 0 24px; min-height: 34px; display: flex; align-items: center; gap: 16px; font-size: 12px; color: var(--muted); overflow-x: auto; white-space: nowrap; }
@@ -280,6 +306,7 @@
             </select>
           </div>
           <span class="grow"></span>
+          <button id="add-queue" class="btn soft lg" type="button" title="按当前文本与参数添加排队任务（合成进行中也可添加）">添加到队列</button>
           <button id="synth" class="btn primary lg" type="button">合成</button>
         </div>
         <div class="notice" id="notice" style="display:none"></div>
@@ -320,6 +347,25 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
             下载 WAV
           </a>
+        </div>
+      </section>
+
+      <section class="card queue-card" id="queue-card">
+        <div class="card-title">
+          <span class="grow">生成队列</span>
+          <span class="hint" id="queue-hint">并行上限读取中…</span>
+        </div>
+        <div class="job-section">
+          <div class="job-sec-head"><span class="dot run"></span><span>正在生成的</span><span class="count" id="count-running">0</span></div>
+          <div class="job-list" id="list-running"></div>
+        </div>
+        <div class="job-section">
+          <div class="job-sec-head"><span class="dot warn"></span><span>排队的</span><span class="count" id="count-queued">0</span></div>
+          <div class="job-list" id="list-queued"></div>
+        </div>
+        <div class="job-section">
+          <div class="job-sec-head"><span class="dot ok"></span><span>生成好的</span><span class="count" id="count-done">0</span></div>
+          <div class="job-list" id="list-done"></div>
         </div>
       </section>
     </div>
@@ -407,7 +453,14 @@ let referenceClipSeq = 0;
 let referenceNoticeDefault = $('reference-notice').textContent;
 let modelsInfo = [];
 let activeModelLabel = '';
-let synthModelLabel = '';
+let clientWorkers = 2;
+let jobSeq = 0;
+let selectedJobId = null;
+let foregroundJob = null;
+let queueAdding = false;
+const runningJobs = [];
+const jobQueue = [];
+const doneJobs = [];
 
 function ensureContext() {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -548,8 +601,14 @@ class WaveformView {
 
 /* ---------- 播放控制器：两种模式共用同一组方法 ---------- */
 class AudioElementPlayback {
-  constructor(element, rate) { this.el = element; this.rate = rate; this.paused = true; this.live = false; }
-  duration() { return Number.isFinite(this.el.duration) ? this.el.duration : 0; }
+  constructor(element, rate, fallbackDuration = 0) {
+    this.el = element; this.rate = rate; this.paused = true; this.live = false;
+    this.fallbackDuration = fallbackDuration;
+  }
+  duration() {
+    const loaded = Number.isFinite(this.el.duration) && this.el.duration > 0 ? this.el.duration : 0;
+    return loaded || this.fallbackDuration || 0;
+  }
   currentTime() { return this.el.currentTime || 0; }
   play() { return this.el.play().then(() => { this.paused = false; }); }
   pause() { this.el.pause(); this.paused = true; }
@@ -666,32 +725,13 @@ for (const btn of document.querySelectorAll('.theme-seg [data-theme-mode]')) {
 }
 themeMedia.addEventListener('change', () => { if (themeMode === 'system') waveform.refreshTheme(); });
 
-/* ---------- 合成计时与实时因子（RTF = 合成耗时 / 音频时长，越小越快） ---------- */
-let synthStart = null;
-let synthElapsed = 0;
-
-function startTiming() {
-  synthStart = performance.now();
-  synthElapsed = 0;
-}
-
-function stopTiming() {
-  if (synthStart === null) return synthElapsed;
-  synthElapsed = (performance.now() - synthStart) / 1000;
-  synthStart = null;
-  return synthElapsed;
-}
-
-function showMetrics(seconds) {
-  const duration = totalDuration();
-  if (!(seconds > 0) || !(duration > 0)) {
-    $('metrics').textContent = '';
-    return;
-  }
-  const rtf = seconds / duration;
-  const modelPart = synthModelLabel ? ` · 模型 ${synthModelLabel}` : '';
-  $('metrics').textContent =
-    `合成耗时 ${seconds.toFixed(2)} s · 音频 ${duration.toFixed(2)} s · RTF ${rtf.toFixed(2)}（${(1 / rtf).toFixed(2)}× 实时）${modelPart}`;
+/* ---------- 结果预览、计时与实时因子（RTF = 合成耗时 / 音频时长，越小越快） ---------- */
+function formatMetrics(result) {
+  const duration = result.duration;
+  if (!(result.elapsed > 0) || !(duration > 0)) return '';
+  const rtf = result.elapsed / duration;
+  const modelPart = result.modelLabel ? ` · 模型 ${result.modelLabel}` : '';
+  return `合成耗时 ${result.elapsed.toFixed(2)} s · 音频 ${duration.toFixed(2)} s · RTF ${rtf.toFixed(2)}（${(1 / rtf).toFixed(2)}× 实时）${modelPart}`;
 }
 
 function totalDuration() {
@@ -716,15 +756,69 @@ function stopPlayback() {
   playback = null;
 }
 
-function beginResult() {
+function clearPreview() {
   stopPlayback();
+  selectedJobId = null;
+  $('result').style.display = 'none';
+  $('download').style.display = 'none';
+  $('metrics').textContent = '';
+  playing = false;
+  $('play-toggle').textContent = '▶ 播放';
+  $('play-state').textContent = '就绪';
+}
+
+function setDownloadForJob(job) {
+  const link = $('download');
+  if (!job.result || !job.result.url) { link.style.display = 'none'; return; }
+  link.href = job.result.url;
+  link.download = `synthesis_${job.id}.wav`;
+  link.style.display = '';
+}
+
+function beginForegroundPreview(job) {
+  stopPlayback();
+  selectedJobId = job.id;
   $('result').style.display = 'block';
-  waveform.reset(sampleRate);
+  waveform.reset(job.sampleRate);
   waveform.resize();
   $('seek').value = '0';
-  $('time').textContent = `00:00.0 / ${fmtTime(0)}`;
+  $('time').textContent = '00:00.0 / 00:00.0';
   $('metrics').textContent = '';
+  $('download').style.display = 'none';
+  playing = false;
   setPlaying(false, '合成中…');
+}
+
+function attachCompletedPreview(job, { autoplay = false } = {}) {
+  const res = job.result;
+  if (!res) return;
+  stopPlayback();
+  ensureContext();
+  selectedJobId = job.id;
+  $('result').style.display = 'block';
+  const player = $('player');
+  if (player.getAttribute('src') !== res.url) player.src = res.url;
+  player.load();
+  playback = new AudioElementPlayback(player, res.sampleRate, res.duration);
+  waveform.setData(res.floats, res.sampleRate);
+  $('seek').value = '0';
+  $('time').textContent = `00:00.0 / ${fmtTime(res.duration)}`;
+  $('metrics').textContent = formatMetrics(res);
+  setDownloadForJob(job);
+  setPlaying(false, '就绪');
+  if (autoplay) {
+    setPlaying(true);
+    Promise.resolve(playback.play()).catch(() => setPlaying(false, '点击播放'));
+  }
+}
+
+function selectDoneJob(job, { autoplay = false } = {}) {
+  if (!job || job.status !== 'done' || !job.result) return;
+  if (selectedJobId === job.id && playback) { renderDoneList(); return; }
+  $('notice').style.display = 'none';
+  $('notice').className = 'notice';
+  attachCompletedPreview(job, { autoplay });
+  renderDoneList();
 }
 
 function togglePlay() {
@@ -744,9 +838,18 @@ function togglePlay() {
 function seekTo(ratio) {
   if (!playback) return;
   const r = Math.max(0, Math.min(1, ratio));
-  playback.seek(r * totalDuration());
+  const duration = totalDuration();
+  playback.seek(r * duration);
   waveform.setProgress(r);
-  $('time').textContent = `${fmtTime(r * totalDuration())} / ${fmtTime(totalDuration())}`;
+  $('time').textContent = `${fmtTime(r * duration)} / ${fmtTime(duration)}`;
+}
+
+function updateRunningElapsed() {
+  const now = performance.now();
+  for (const node of document.querySelectorAll('[data-elapsed-job]')) {
+    const job = runningJobs.find(item => String(item.id) === node.dataset.elapsedJob);
+    if (job && job.startedAt) node.textContent = `${Math.max(0, (now - job.startedAt) / 1000).toFixed(1)} s`;
+  }
 }
 
 function tick() {
@@ -759,9 +862,10 @@ function tick() {
     $('time').textContent = `${fmtTime(current)} / ${fmtTime(duration)}`;
     if (!playback.live && duration > 0 && current >= duration - 0.02 && !playback.paused) setPlaying(false, '播放结束');
   }
-  if (synthStart !== null) {
-    const elapsed = (performance.now() - synthStart) / 1000;
-    const produced = waveform.duration();
+  updateRunningElapsed();
+  if (foregroundJob && foregroundJob.status === 'running' && foregroundJob.startedAt) {
+    const elapsed = (performance.now() - foregroundJob.startedAt) / 1000;
+    const produced = foregroundJob.progress.seconds;
     setStatus(`合成中… ${elapsed.toFixed(1)} s` + (produced > 0 ? `（已生成 ${produced.toFixed(1)} s 音频）` : ''), 'run');
   }
   requestAnimationFrame(tick);
@@ -1044,13 +1148,6 @@ function wavBlob(chunks, rate) {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-function setDownload(blob) {
-  const link = $('download');
-  if (link.href) URL.revokeObjectURL(link.href);
-  link.href = URL.createObjectURL(blob);
-  link.style.display = '';
-}
-
 async function post(path, body) {
   const response = await fetch(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -1062,57 +1159,407 @@ async function post(path, body) {
   return response;
 }
 
-async function runStream(body) {
-  const response = await post('/api/stream', body);
-  playback = new StreamPlayback(audioCtx, sampleRate);
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '', chunkCount = 0;
-  const pcmChunks = [];
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let index;
-    while ((index = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      const msg = JSON.parse(line);
-      if (msg.type === 'error') throw new Error(msg.message);
-      if (msg.type === 'chunk') {
-        const floats = pcm16ToFloat(msg.pcm16_base64);
-        pcmChunks.push(floats);
-        playback.addChunk(floats);
-        waveform.append(floats);
-        chunkCount++;
-      } else if (msg.type === 'done') {
-        if (msg.sample_rate && msg.sample_rate !== sampleRate) {
-          console.warn('sample rate mismatch:', msg.sample_rate, sampleRate);
-        }
-        if (msg.notice) { $('notice').className = 'notice'; $('notice').textContent = msg.notice; $('notice').style.display = 'block'; }
-        playback.live = false;
-      }
+/* ---------- SSE 解析：服务端逐段推送 data: {json}\n\n ---------- */
+function createSseParser(onMessage) {
+  let buffer = '';
+  const dispatch = (frame) => {
+    let data = '';
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('data:')) data += line.slice(5).trimStart() + '\n';
     }
-  }
-  setPlaying(true);
-  setDownload(wavBlob(pcmChunks, sampleRate));
-  setStatus(`完成：${chunkCount} 段`, 'ok');
+    data = data.trim();
+    if (data) onMessage(JSON.parse(data));
+  };
+  return {
+    push(text) {
+      buffer += text.replace(/\r\n/g, '\n');
+      let index;
+      while ((index = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        if (frame.trim()) dispatch(frame);
+      }
+    },
+    flush() {
+      if (buffer.trim()) dispatch(buffer);
+      buffer = '';
+    }
+  };
 }
 
-async function runFull(body) {
-  const response = await post('/api/synthesize', body);
+/* ---------- 任务队列：正在生成 / 排队 / 生成好的 ---------- */
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function removeFrom(list, item) {
+  const index = list.indexOf(item);
+  if (index >= 0) list.splice(index, 1);
+}
+
+function summarizeText(text) {
+  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!flat) return '（空文本）';
+  return flat.length > 30 ? flat.slice(0, 30) + '…' : flat;
+}
+
+function modelLabelFor(modelId) {
+  const info = modelsInfo.find(m => m.id === modelId);
+  if (!info) return modelId || 'base';
+  return info.display_name === info.id ? info.id : `${info.display_name}（${info.id}）`;
+}
+
+function makeJob(body, origin) {
+  const info = modelsInfo.find(m => m.id === body.model);
+  return {
+    id: ++jobSeq,
+    origin,
+    status: 'queued',
+    body,
+    text: body.text,
+    title: summarizeText(body.text),
+    modelLabel: modelLabelFor(body.model),
+    sampleRate: (info && info.sample_rate) || sampleRate || 44100,
+    createdAt: performance.now(),
+    startedAt: null,
+    elapsed: 0,
+    progress: { chunks: 0, seconds: 0 },
+    chunks: [],
+    result: null,
+    error: ''
+  };
+}
+
+function concatFloats(chunks) {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.length;
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }
+  return out;
+}
+
+function progressLabel(job) {
+  return `已生成 ${job.progress.seconds.toFixed(1)} s（${job.progress.chunks} 段）`;
+}
+
+function renderRunningList() {
+  const list = $('list-running');
+  list.replaceChildren();
+  $('count-running').textContent = String(runningJobs.length);
+  if (!runningJobs.length) {
+    list.appendChild(el('div', 'job-empty', '暂无正在生成的任务'));
+    return;
+  }
+  for (const job of runningJobs) {
+    const row = el('div', 'job-row running');
+    const main = el('div', 'job-main');
+    const title = el('div', 'job-title', job.title);
+    title.title = job.body.text;
+    main.appendChild(title);
+    const meta = el('div', 'job-meta');
+    meta.appendChild(el('span', '', `模型 ${job.modelLabel}`));
+    const progress = el('span', '', progressLabel(job));
+    progress.dataset.jobProgress = String(job.id);
+    meta.appendChild(progress);
+    const elapsedWrap = el('span', '', '用时 ');
+    const elapsed = el('span', '', '0.0 s');
+    elapsed.dataset.elapsedJob = String(job.id);
+    elapsedWrap.appendChild(elapsed);
+    meta.appendChild(elapsedWrap);
+    main.appendChild(meta);
+    row.appendChild(main);
+    list.appendChild(row);
+  }
+}
+
+function refreshRunningProgress(job) {
+  const node = document.querySelector(`[data-job-progress="${job.id}"]`);
+  if (node) node.textContent = progressLabel(job);
+}
+
+function renderQueuedList() {
+  const list = $('list-queued');
+  list.replaceChildren();
+  $('count-queued').textContent = String(jobQueue.length);
+  if (!jobQueue.length) {
+    list.appendChild(el('div', 'job-empty', '队列为空'));
+    return;
+  }
+  jobQueue.forEach((job, index) => {
+    const row = el('div', 'job-row queued');
+    const main = el('div', 'job-main');
+    const title = el('div', 'job-title', job.title);
+    title.title = job.body.text;
+    main.appendChild(title);
+    const meta = el('div', 'job-meta');
+    meta.appendChild(el('span', '', `#${index + 1} · 模型 ${job.modelLabel}`));
+    meta.appendChild(el('span', '', '等待空闲并行槽位'));
+    main.appendChild(meta);
+    row.appendChild(main);
+    const actions = el('div', 'job-actions');
+    const cancel = el('button', 'btn ghost', '取消');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => {
+      removeFrom(jobQueue, job);
+      job.status = 'cancelled';
+      renderQueuedList();
+    });
+    actions.appendChild(cancel);
+    row.appendChild(actions);
+    list.appendChild(row);
+  });
+}
+
+function renderDoneList() {
+  const list = $('list-done');
+  list.replaceChildren();
+  $('count-done').textContent = String(doneJobs.length);
+  if (!doneJobs.length) {
+    list.appendChild(el('div', 'job-empty', '暂无生成结果'));
+    return;
+  }
+  for (const job of doneJobs) {
+    const failed = job.status === 'error';
+    const result = job.result;
+    const selected = !failed && selectedJobId === job.id;
+    const row = el('div', 'job-row done' + (failed ? ' failed' : ' selectable') + (selected ? ' selected' : ''));
+    if (!failed && result) {
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      row.addEventListener('click', () => selectDoneJob(job));
+      row.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectDoneJob(job); }
+      });
+    }
+    const main = el('div', 'job-main');
+    const title = el('div', 'job-title', job.title);
+    title.title = job.body.text;
+    main.appendChild(title);
+    const meta = el('div', 'job-meta');
+    if (failed) {
+      meta.appendChild(el('span', '', `失败：${job.error || '未知错误'}`));
+      meta.appendChild(el('span', '', `模型 ${job.modelLabel}`));
+    } else {
+      const rtf = result.elapsed > 0 && result.duration > 0 ? (result.elapsed / result.duration).toFixed(2) : '-';
+      meta.appendChild(el('span', '', `音频 ${result.duration.toFixed(2)} s`));
+      meta.appendChild(el('span', '', `耗时 ${result.elapsed.toFixed(2)} s`));
+      meta.appendChild(el('span', '', `RTF ${rtf}`));
+      meta.appendChild(el('span', '', `模型 ${job.modelLabel}`));
+    }
+    main.appendChild(meta);
+    row.appendChild(main);
+    const actions = el('div', 'job-actions');
+    if (!failed && result) {
+      const download = el('a', 'btn ghost', '下载');
+      download.href = result.url;
+      download.download = `synthesis_${job.id}.wav`;
+      download.addEventListener('click', (event) => event.stopPropagation());
+      actions.appendChild(download);
+    }
+    const remove = el('button', 'btn ghost danger', '删除');
+    remove.type = 'button';
+    remove.addEventListener('click', (event) => { event.stopPropagation(); deleteJob(job); });
+    actions.appendChild(remove);
+    row.appendChild(actions);
+    list.appendChild(row);
+  }
+}
+
+function renderJobs() {
+  renderRunningList();
+  renderQueuedList();
+  renderDoneList();
+}
+
+function deleteJob(job) {
+  const wasSelected = selectedJobId === job.id;
+  removeFrom(doneJobs, job);
+  if (job.result && job.result.url) {
+    if (wasSelected || $('player').getAttribute('src') === job.result.url) {
+      $('player').removeAttribute('src');
+      $('player').load();
+    }
+    URL.revokeObjectURL(job.result.url);
+    job.result.url = '';
+  }
+  if (wasSelected) {
+    clearPreview();
+    const next = doneJobs.find(item => item.status === 'done' && item.result);
+    if (next) attachCompletedPreview(next);
+  }
+  renderJobs();
+}
+
+function completeJob(job, result) {
+  job.status = 'done';
+  job.result = result;
+  job.elapsed = result.elapsed;
+  removeFrom(runningJobs, job);
+  doneJobs.unshift(job);
+  renderJobs();
+  pumpQueue();
+  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus('队列已完成', 'ok');
+}
+
+function failJob(job, error) {
+  const message = String((error && error.message) || error || '未知错误');
+  job.status = 'error';
+  job.error = message;
+  job.elapsed = job.startedAt ? (performance.now() - job.startedAt) / 1000 : 0;
+  removeFrom(runningJobs, job);
+  removeFrom(jobQueue, job);
+  doneJobs.unshift(job);
+  if (selectedJobId === job.id) clearPreview();
+  renderJobs();
+  pumpQueue();
+  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus('队列任务失败', 'bad');
+}
+
+function pumpQueue() {
+  const limit = Math.max(1, clientWorkers);
+  let started = false;
+  while (jobQueue.length && runningJobs.length < limit) {
+    const job = jobQueue.shift();
+    job.status = 'running';
+    job.startedAt = performance.now();
+    runningJobs.push(job);
+    started = true;
+    executeStreamJob(job, { foreground: false }).catch((err) => failJob(job, err));
+  }
+  if (started) renderRunningList();
+  renderQueuedList();
+}
+
+async function executeStreamJob(job, { foreground = false } = {}) {
+  let livePlayback = null;
+  if (foreground && selectedJobId === job.id) {
+    ensureContext();
+    livePlayback = new StreamPlayback(audioCtx, job.sampleRate);
+    playback = livePlayback;
+  }
+  const isLiveSelected = () => foreground && selectedJobId === job.id && playback === livePlayback;
+  try {
+    const response = await post('/api/stream', job.body);
+    const headerRate = Number(response.headers.get('X-Sample-Rate'));
+    if (Number.isFinite(headerRate) && headerRate > 0) job.sampleRate = headerRate;
+    const parser = createSseParser((msg) => {
+      if (msg.type === 'error') throw new Error(msg.message || '流式合成失败');
+      if (msg.type === 'chunk') {
+        const floats = pcm16ToFloat(msg.pcm16_base64 || '');
+        job.chunks.push(floats);
+        job.progress.chunks++;
+        job.progress.seconds += floats.length / job.sampleRate;
+        if (isLiveSelected()) {
+          livePlayback.addChunk(floats);
+          waveform.append(floats);
+        }
+        refreshRunningProgress(job);
+      } else if (msg.type === 'done') {
+        const doneRate = Number(msg.sample_rate);
+        if (Number.isFinite(doneRate) && doneRate > 0 && doneRate !== job.sampleRate) job.sampleRate = doneRate;
+        if (livePlayback) livePlayback.live = false;
+        if (isLiveSelected()) {
+          if (msg.notice) {
+            $('notice').className = 'notice';
+            $('notice').textContent = msg.notice;
+            $('notice').style.display = 'block';
+          }
+          setPlaying(true);
+        }
+      }
+    });
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parser.push(decoder.decode(value, { stream: true }));
+    }
+    parser.push(decoder.decode());
+    parser.flush();
+  } catch (err) {
+    if (livePlayback) livePlayback.live = false;
+    throw err;
+  }
+  const elapsed = (performance.now() - job.startedAt) / 1000;
+  const floats = concatFloats(job.chunks);
+  const blob = wavBlob(job.chunks, job.sampleRate);
+  const result = {
+    floats,
+    blob,
+    url: URL.createObjectURL(blob),
+    sampleRate: job.sampleRate,
+    duration: floats.length / job.sampleRate,
+    elapsed,
+    chunks: job.progress.chunks,
+    modelLabel: job.modelLabel
+  };
+  completeJob(job, result);
+  if (foreground) {
+    if (isLiveSelected()) {
+      $('metrics').textContent = formatMetrics(result);
+      $('time').textContent = `${fmtTime(result.duration)} / ${fmtTime(result.duration)}`;
+      setDownloadForJob(job);
+    }
+    setStatus(`完成：${result.chunks} 段`, 'ok');
+  }
+}
+
+async function executeFullJob(job, { foreground = false } = {}) {
+  const response = await post('/api/synthesize', job.body);
+  const rate = Number(response.headers.get('X-Sample-Rate')) || job.sampleRate;
   const blob = await response.blob();
   const floats = wavToFloats(await blob.arrayBuffer());
-  setDownload(blob);
-  const player = $('player');
-  if (player.src) URL.revokeObjectURL(player.src);
-  player.src = URL.createObjectURL(blob);
-  playback = new AudioElementPlayback(player, sampleRate);
-  waveform.setData(floats, sampleRate);
-  setPlaying(true);
-  Promise.resolve(playback.play()).catch(() => setPlaying(false, '点击播放'));
-  setStatus(`完成：${(blob.size / 2 / sampleRate).toFixed(2)} 秒`, 'ok');
+  const elapsed = (performance.now() - job.startedAt) / 1000;
+  const duration = rate > 0 ? floats.length / rate : 0;
+  const result = {
+    floats,
+    blob,
+    url: URL.createObjectURL(blob),
+    sampleRate: rate,
+    duration,
+    elapsed,
+    chunks: 1,
+    modelLabel: job.modelLabel
+  };
+  job.progress.seconds = duration;
+  job.progress.chunks = 1;
+  completeJob(job, result);
+  if (foreground && selectedJobId === job.id) {
+    attachCompletedPreview(job, { autoplay: true });
+    setStatus(`完成：${duration.toFixed(2)} 秒`, 'ok');
+  }
+}
+
+async function buildBody() {
+  if (!String($('text').value || '').trim()) throw new Error('请输入待合成文本。');
+  await referenceTask;
+  const unfinished = referenceClips.find(clip => clip.status !== 'ready');
+  if (unfinished) {
+    throw new Error(unfinished.status === 'error'
+      ? `参考音频「${unfinished.name}」解码失败：${unfinished.error || '未知错误'}，请移除后重试。`
+      : `参考音频「${unfinished.name}」仍在解码，请稍候。`);
+  }
+  if (referenceClips.length) {
+    if (referenceClips.some(clip => !Number.isFinite(clip.weight) || clip.weight < 0)) {
+      throw new Error('参考音频权重必须是非负数字。');
+    }
+    if (!(referenceClips.reduce((sum, clip) => sum + clip.weight, 0) > 0)) {
+      throw new Error('参考音频权重之和必须大于 0。');
+    }
+  }
+  return payload();
+}
+
+function showNotice(message, kind = 'info') {
+  $('notice').className = kind === 'error' ? 'notice error' : 'notice';
+  $('notice').textContent = message;
+  $('notice').style.display = 'block';
 }
 
 /* ---------- 模型列表：基础模型 + finetuned/ 下的微调模型 ---------- */
@@ -1170,15 +1617,19 @@ async function loadModels() {
 
 fetch('/api/health').then(r => r.json()).then(info => {
   $('max-chars').max = String(info.max_segment_chars);
+  if (Number.isInteger(info.workers) && info.workers >= 1) clientWorkers = info.workers;
+  $('queue-hint').textContent = `本页并行上限 ${clientWorkers} 个（来自服务 --workers）`;
   $('health-workers').textContent = String(info.workers ?? '-');
   $('health-resident').textContent = String(info.resident_models ?? '-');
   $('health-queue').textContent = String(info.max_queue ?? '-');
   $('health-state').textContent = '服务正常';
   $('health-dot').className = 'dot ok';
   loadModels();
+  pumpQueue();
 }).catch(() => {
   $('health-state').textContent = '服务未连接';
   $('health-dot').className = 'dot bad';
+  $('queue-hint').textContent = `本页并行上限 ${clientWorkers} 个（服务未连接）`;
   loadModels();
 });
 
@@ -1239,49 +1690,66 @@ window.addEventListener('keydown', (event) => {
 
 $('synth').addEventListener('click', async () => {
   const button = $('synth');
+  if (foregroundJob) return;
   button.disabled = true;
   button.textContent = '合成中…';
   setStatus('合成中…', 'run');
   $('notice').style.display = 'none';
   $('notice').className = 'notice';
   ensureContext();
-  beginResult();
-  synthModelLabel = activeModelLabel;
-  startTiming();
-  let completed = false;
+  let body;
   try {
-    await referenceTask;
-    const unfinished = referenceClips.find(clip => clip.status !== 'ready');
-    if (unfinished) {
-      throw new Error(unfinished.status === 'error'
-        ? `参考音频「${unfinished.name}」解码失败：${unfinished.error || '未知错误'}，请移除后重试。`
-        : `参考音频「${unfinished.name}」仍在解码，请稍候。`);
-    }
-    if (referenceClips.length) {
-      if (referenceClips.some(clip => !Number.isFinite(clip.weight) || clip.weight < 0)) {
-        throw new Error('参考音频权重必须是非负数字。');
-      }
-      if (!(referenceClips.reduce((sum, clip) => sum + clip.weight, 0) > 0)) {
-        throw new Error('参考音频权重之和必须大于 0。');
-      }
-    }
-    const body = payload();
-    if ($('mode').value === 'stream') await runStream(body);
-    else await runFull(body);
-    completed = true;
+    body = await buildBody();
   } catch (err) {
-    setStatus('失败', 'bad');
-    $('notice').className = 'notice error';
-    $('notice').textContent = String(err.message || err);
-    $('notice').style.display = 'block';
-  } finally {
-    const elapsed = stopTiming();
-    if (completed) showMetrics(elapsed);
     button.disabled = false;
     button.textContent = '合成';
+    setStatus('失败', 'bad');
+    showNotice(String(err.message || err), 'error');
+    return;
+  }
+  const job = makeJob(body, 'synth');
+  foregroundJob = job;
+  job.status = 'running';
+  job.startedAt = performance.now();
+  runningJobs.push(job);
+  beginForegroundPreview(job);
+  renderJobs();
+  try {
+    if ($('mode').value === 'stream') await executeStreamJob(job, { foreground: true });
+    else await executeFullJob(job, { foreground: true });
+  } catch (err) {
+    const message = String(err.message || err);
+    failJob(job, err);
+    setStatus('失败', 'bad');
+    showNotice(message, 'error');
+  } finally {
+    foregroundJob = null;
+    button.disabled = false;
+    button.textContent = '合成';
+    pumpQueue();
   }
 });
 
+$('add-queue').addEventListener('click', async () => {
+  if (queueAdding) return;
+  queueAdding = true;
+  try {
+    const body = await buildBody();
+    const job = makeJob(body, 'queue');
+    jobQueue.push(job);
+    renderQueuedList();
+    pumpQueue();
+    if (job.status === 'running') setStatus(`已开始生成：任务 #${job.id}`, 'ok');
+    else setStatus(`已加入队列：第 ${jobQueue.indexOf(job) + 1} 位`, 'ok');
+  } catch (err) {
+    setStatus('未加入队列', 'bad');
+    showNotice(String(err.message || err), 'error');
+  } finally {
+    queueAdding = false;
+  }
+});
+
+renderJobs();
 requestAnimationFrame(tick);
 </script>
 </body>

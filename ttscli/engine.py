@@ -64,12 +64,13 @@ class CLISynthesizer:
             sample_rate=self.core.config.sample_rate,
             sentence_pause=sentence_pause, clause_pause=clause_pause,
         )
-        rows = self.frontend.encode_batch(
-            [plan.text for plan in plans], [language] * len(plans),
-            exclude_languages=exclude_languages,
-        )
         rng = np.random.default_rng(opts.seed)
-        for plan, row in zip(plans, rows, strict=True):
+        # Encode each segment just before synthesizing it so --stream writes the
+        # first segment without waiting for the whole text's G2P/BERT pass.
+        for plan in plans:
+            row = self.frontend.encode_batch(
+                [plan.text], [language], exclude_languages=exclude_languages,
+            )[0]
             phones = np.asarray(row["phone_ids"], dtype=np.int64)
             counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
             bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)

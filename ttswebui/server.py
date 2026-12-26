@@ -174,36 +174,41 @@ class WebUIHandler(BaseHTTPRequestHandler):
 
     def _handle_stream(self, synthesizer, model_id: str, text: str, options: WebUIOptions) -> None:
         chunks = synthesizer.iter_chunks(text, options)
+        rate = synthesizer.core.config.sample_rate
         self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Sample-Rate", str(rate))
         self.send_header("X-Model-Id", quote(model_id))
         self.end_headers()
-        rate = synthesizer.core.config.sample_rate
+
+        def send_event(payload: dict) -> None:
+            data = json.dumps(payload, ensure_ascii=False)
+            self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
+            self.wfile.flush()
+
         total = 0
         try:
             for index, chunk in enumerate(chunks):
                 pcm = np.rint(np.clip(chunk, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
                 total += chunk.size
-                line = json.dumps({
+                send_event({
                     "type": "chunk", "index": index, "samples": chunk.size,
                     "pcm16_base64": base64.b64encode(pcm).decode("ascii"),
-                }) + "\n"
-                self.wfile.write(line.encode("utf-8"))
-                self.wfile.flush()
-            done = json.dumps({
+                })
+            send_event({
                 "type": "done", "sample_rate": rate, "samples": total,
                 "model": model_id, "notice": synthesizer.reference_notice,
-            }, ensure_ascii=False) + "\n"
+            })
+        except OSError:
+            return  # client disconnected; stop synthesizing further segments
         except Exception as exc:
             sys.stderr.write(f"Streaming error: {type(exc).__name__}: {exc}\n")
-            done = json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n"
-        try:
-            self.wfile.write(done.encode("utf-8"))
-            self.wfile.flush()
-        except OSError:
-            pass
+            try:
+                send_event({"type": "error", "message": str(exc)})
+            except OSError:
+                pass
 
 
 def create_server(

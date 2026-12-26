@@ -234,12 +234,13 @@ class WebUISynthesizer:
                 sample_rate=self.core.config.sample_rate,
                 sentence_pause=options.sentence_pause, clause_pause=options.clause_pause,
             )
-            rows = self.frontend.encode_batch(
-                [plan.text for plan in plans], [options.language] * len(plans),
-                exclude_languages=options.exclude_languages,
-            )
             rng = np.random.default_rng(synth.seed)
-            for plan, row in zip(plans, rows, strict=True):
+            # Encode one segment at a time so streaming can push each waveform
+            # chunk as soon as its G2P/BERT features and generator finish.
+            for plan in plans:
+                row = self.frontend.encode_batch(
+                    [plan.text], [options.language], exclude_languages=options.exclude_languages,
+                )[0]
                 phones = np.asarray(row["phone_ids"], dtype=np.int64)
                 counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
                 bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)
