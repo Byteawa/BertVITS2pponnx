@@ -299,16 +299,17 @@
         <textarea id="text" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
         <div class="action-bar">
           <div class="mode-field">
-            <span>输出模式</span>
-            <select id="mode" class="select">
+            <span title="仅对「合成」按钮生效；添加到队列的任务始终全量合成">合成方式</span>
+            <select id="mode" class="select" title="仅对「合成」按钮生效；添加到队列的任务始终全量合成">
               <option value="stream" selected>流式播放</option>
               <option value="full">全量合成</option>
             </select>
           </div>
           <span class="grow"></span>
-          <button id="add-queue" class="btn soft lg" type="button" title="按当前文本与参数添加排队任务（合成进行中也可添加）">添加到队列</button>
+          <button id="add-queue" class="btn soft lg" type="button" title="按当前文本与参数添加排队任务（始终全量合成，合成进行中也可添加）">添加到队列</button>
           <button id="synth" class="btn primary lg" type="button">合成</button>
         </div>
+        <div class="hint" id="mode-hint">流式播放 / 全量合成仅对「合成」按钮生效；「添加到队列」的任务始终全量合成。</div>
         <div class="notice" id="notice" style="display:none"></div>
       </section>
 
@@ -1212,11 +1213,12 @@ function modelLabelFor(modelId) {
   return info.display_name === info.id ? info.id : `${info.display_name}（${info.id}）`;
 }
 
-function makeJob(body, origin) {
+function makeJob(body, origin, mode) {
   const info = modelsInfo.find(m => m.id === body.model);
   return {
     id: ++jobSeq,
     origin,
+    mode: origin === 'queue' ? 'full' : (mode === 'stream' ? 'stream' : 'full'),
     status: 'queued',
     body,
     text: body.text,
@@ -1243,6 +1245,7 @@ function concatFloats(chunks) {
 }
 
 function progressLabel(job) {
+  if (job.mode === 'full') return '全量合成中…';
   return `已生成 ${job.progress.seconds.toFixed(1)} s（${job.progress.chunks} 段）`;
 }
 
@@ -1297,7 +1300,7 @@ function renderQueuedList() {
     main.appendChild(title);
     const meta = el('div', 'job-meta');
     meta.appendChild(el('span', '', `#${index + 1} · 模型 ${job.modelLabel}`));
-    meta.appendChild(el('span', '', '等待空闲并行槽位'));
+    meta.appendChild(el('span', '', '等待空闲并行槽位 · 全量合成'));
     main.appendChild(meta);
     row.appendChild(main);
     const actions = el('div', 'job-actions');
@@ -1429,7 +1432,7 @@ function pumpQueue() {
     job.startedAt = performance.now();
     runningJobs.push(job);
     started = true;
-    executeStreamJob(job, { foreground: false }).catch((err) => failJob(job, err));
+    executeFullJob(job, { foreground: false }).catch((err) => failJob(job, err));
   }
   if (started) renderRunningList();
   renderQueuedList();
@@ -1707,7 +1710,8 @@ $('synth').addEventListener('click', async () => {
     showNotice(String(err.message || err), 'error');
     return;
   }
-  const job = makeJob(body, 'synth');
+  const mode = $('mode').value === 'stream' ? 'stream' : 'full';
+  const job = makeJob(body, 'synth', mode);
   foregroundJob = job;
   job.status = 'running';
   job.startedAt = performance.now();
@@ -1715,7 +1719,7 @@ $('synth').addEventListener('click', async () => {
   beginForegroundPreview(job);
   renderJobs();
   try {
-    if ($('mode').value === 'stream') await executeStreamJob(job, { foreground: true });
+    if (job.mode === 'stream') await executeStreamJob(job, { foreground: true });
     else await executeFullJob(job, { foreground: true });
   } catch (err) {
     const message = String(err.message || err);
