@@ -181,7 +181,14 @@
     .notice.error { background: var(--bad-soft); color: var(--bad); }
 
     /* ---------- parameter help card ---------- */
-    .param-help .card-title { margin-bottom: 9px; }
+    .param-details > summary { display: flex; align-items: center; gap: 8px; min-height: 22px; cursor: pointer; list-style: none; font-size: 13px; font-weight: 600; }
+    .param-details > summary::-webkit-details-marker { display: none; }
+    .param-details > summary:hover .param-summary-title { color: var(--accent); }
+    .param-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    .param-details > summary::after { content: ""; width: 7px; height: 7px; margin-left: 2px; flex: none; border-right: 1.6px solid var(--muted); border-bottom: 1.6px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s ease; }
+    .param-details[open] > summary::after { transform: rotate(45deg); }
+    .param-details > summary .hint { font-weight: 400; }
+    .param-details[open] > summary { margin-bottom: 10px; }
     .param-help-list { display: flex; flex-direction: column; gap: 10px; margin: 0; }
     .param-help-item { display: flex; flex-direction: column; gap: 3px; }
     .param-help-item dt { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -428,11 +435,12 @@
         </section>
 
         <section class="card param-help" aria-label="合成参数说明">
-          <div class="card-title">
-            <span class="grow">参数说明</span>
-            <span class="hint">各参数的作用与默认值</span>
-          </div>
-          <dl class="param-help-list">
+          <details class="param-details">
+            <summary>
+              <span class="grow param-summary-title">参数说明</span>
+              <span class="hint">各参数的作用与默认值</span>
+            </summary>
+            <dl class="param-help-list">
             <div class="param-help-item">
               <dt>noise_scale<span class="chip">默认 0.6</span></dt>
               <dd>声学先验分布的采样噪声强度，影响音色与语调的自然起伏。调大语气更富变化、过大可能发糊失真；调小更平稳克制。</dd>
@@ -448,8 +456,9 @@
             <div class="param-help-item">
               <dt>sdp_ratio<span class="chip">默认 0.5</span></dt>
               <dd>随机时长分支与确定性时长分支的混合比例（0~1）。调大停顿与节奏更随机多变；调小更接近固定节奏、输出更稳定。</dd>
-            </div>
-          </dl>
+              </div>
+            </dl>
+          </details>
         </section>
       </div>
     </aside>
