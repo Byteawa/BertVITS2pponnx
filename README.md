@@ -355,4 +355,4 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 ## 许可
 
-沿用父项目 BertVITS2pp 的 MIT License（见父目录 `LICENSE`）。前端 G2P 词典资源复制自父项目 `tokenizer/`。
+沿用父项目 BertVITS2pp 的 MIT License（见 [LICENSE.md](LICENSE.md)，与父项目 `LICENSE` 一致，版权声明 `Copyright (c) 2026 KdaiP`）。前端 G2P 词典资源复制自父项目 `tokenizer/`。
