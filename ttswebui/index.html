@@ -180,6 +180,14 @@
     .notice { margin-top: 10px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text); font-size: 12.5px; line-height: 1.5; }
     .notice.error { background: var(--bad-soft); color: var(--bad); }
 
+    /* ---------- parameter help card ---------- */
+    .param-help .card-title { margin-bottom: 9px; }
+    .param-help-list { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+    .param-help-item { display: flex; flex-direction: column; gap: 3px; }
+    .param-help-item dt { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .param-help-item dt .chip { margin-left: auto; font-weight: 500; }
+    .param-help-item dd { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+
     /* ---------- reference card ---------- */
     .ref-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .ref-tools .select { flex: 1; min-width: 160px; width: auto; }
@@ -417,6 +425,31 @@
             <div class="field"><label for="sentence-pause">句间停顿 (s)</label><input id="sentence-pause" class="input" type="number" step="0.05" min="0" value="0.2"></div>
             <div class="field"><label for="clause-pause">分句停顿 (s)</label><input id="clause-pause" class="input" type="number" step="0.05" min="0" value="0.1"></div>
           </div>
+        </section>
+
+        <section class="card param-help" aria-label="合成参数说明">
+          <div class="card-title">
+            <span class="grow">参数说明</span>
+            <span class="hint">各参数的作用与默认值</span>
+          </div>
+          <dl class="param-help-list">
+            <div class="param-help-item">
+              <dt>noise_scale<span class="chip">默认 0.6</span></dt>
+              <dd>声学先验分布的采样噪声强度，影响音色与语调的自然起伏。调大语气更富变化、过大可能发糊失真；调小更平稳克制。</dd>
+            </div>
+            <div class="param-help-item">
+              <dt>noise_scale_w<span class="chip">默认 0.8</span></dt>
+              <dd>时长预测（SDP）的采样噪声强度，影响语速与节奏的波动。调大长短快慢变化更明显；调小节奏更均匀。</dd>
+            </div>
+            <div class="param-help-item">
+              <dt>length_scale<span class="chip">默认 1.0</span></dt>
+              <dd>整体语速缩放：1.0 为正常语速，大于 1 变慢，小于 1 变快；数值按比例放大或缩短总时长（需大于 0）。</dd>
+            </div>
+            <div class="param-help-item">
+              <dt>sdp_ratio<span class="chip">默认 0.5</span></dt>
+              <dd>随机时长分支与确定性时长分支的混合比例（0~1）。调大停顿与节奏更随机多变；调小更接近固定节奏、输出更稳定。</dd>
+            </div>
+          </dl>
         </section>
       </div>
     </aside>
