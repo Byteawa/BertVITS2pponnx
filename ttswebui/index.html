@@ -3,119 +3,395 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>BertVITS2pp ONNX 合成</title>
   <style>
-    :root { color-scheme: light; --bg:#f6f7f9; --card:#fff; --line:#e3e6eb; --text:#1f2430; --muted:#6b7280; --accent:#2563eb; }
+    :root {
+      color-scheme: light;
+      --bg: #f6f6f8;
+      --panel: #ffffff;
+      --panel-2: #f1f1f4;
+      --line: #e3e3e8;
+      --line-strong: #cfcfd6;
+      --text: #1c1c22;
+      --muted: #6b6b76;
+      --faint: #9a9aa4;
+      --accent: #5b5bd6;
+      --accent-soft: #ececfb;
+      --accent-text: #ffffff;
+      --ok: #1f9d55;
+      --ok-soft: #e4f5eb;
+      --warn: #c27c0e;
+      --warn-soft: #fbf1df;
+      --bad: #d23f3f;
+      --bad-soft: #fbe7e7;
+      --wave-bg: #f1f1f4;
+      --wave-axis: #e3e3e8;
+      --wave: #b9b9c6;
+      --wave-progress: #5b5bd6;
+      --wave-cursor: #4a4ab8;
+      --radius: 8px;
+      --radius-sm: 6px;
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #111114;
+        --panel: #18181c;
+        --panel-2: #202026;
+        --line: #2a2a31;
+        --line-strong: #393941;
+        --text: #e8e8ee;
+        --muted: #9b9ba6;
+        --faint: #6d6d78;
+        --accent: #7c7cf0;
+        --accent-soft: #25254a;
+        --ok: #3fbf74;
+        --ok-soft: #173426;
+        --warn: #e0a13a;
+        --warn-soft: #3a2d14;
+        --bad: #ef6262;
+        --bad-soft: #3d1c1c;
+        --wave-bg: #202026;
+        --wave-axis: #2a2a31;
+        --wave: #4a4a56;
+        --wave-progress: #8c8cf5;
+        --wave-cursor: #b0b0fa;
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #111114;
+      --panel: #18181c;
+      --panel-2: #202026;
+      --line: #2a2a31;
+      --line-strong: #393941;
+      --text: #e8e8ee;
+      --muted: #9b9ba6;
+      --faint: #6d6d78;
+      --accent: #7c7cf0;
+      --accent-soft: #25254a;
+      --ok: #3fbf74;
+      --ok-soft: #173426;
+      --warn: #e0a13a;
+      --warn-soft: #3a2d14;
+      --bad: #ef6262;
+      --bad-soft: #3d1c1c;
+      --wave-bg: #202026;
+      --wave-axis: #2a2a31;
+      --wave: #4a4a56;
+      --wave-progress: #8c8cf5;
+      --wave-cursor: #b0b0fa;
+    }
+
     * { box-sizing: border-box; }
-    body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, "Microsoft YaHei", sans-serif; }
-    main { max-width:760px; margin:0 auto; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:24px; }
-    h1 { margin:0 0 4px; font-size:20px; }
-    .sub { color:var(--muted); margin-bottom:18px; font-size:12px; }
-    label { display:block; font-weight:600; margin:12px 0 6px; font-size:13px; }
-    textarea, input, select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:7px; font:inherit; background:#fff; color:var(--text); }
-    textarea { min-height:110px; resize:vertical; }
-    .grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; }
-    .hint { color:var(--muted); font-size:12px; margin-top:6px; }
-    .row { display:flex; align-items:center; gap:12px; margin-top:18px; flex-wrap:wrap; }
-    button { padding:10px 22px; border:0; border-radius:7px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
-    button:disabled { opacity:.55; cursor:not-allowed; }
-    a.download { display:none; padding:9px 16px; border:1px solid var(--line); border-radius:7px; color:var(--accent); text-decoration:none; font-weight:600; }
-    #status { margin-left:auto; color:var(--muted); font-size:13px; }
-    .note { margin-top:14px; padding:10px 12px; border-radius:7px; background:#fff8e6; border:1px solid #f2dfa8; color:#7a5b00; font-size:12px; }
-    audio { display:none; }
-    .result { display:none; margin-top:18px; padding:14px; border:1px solid var(--line); border-radius:9px; background:#fafbfc; }
-    .result-head { display:flex; align-items:center; gap:12px; margin-bottom:10px; }
-    button.play { padding:6px 14px; font-size:13px; }
-    button.secondary { padding:8px 14px; background:#fff; color:var(--text); border:1px solid var(--line); font-weight:500; }
-    button.secondary:hover { background:#f6f7f9; }
-    .ref-row { display:flex; align-items:center; gap:8px; }
-    .ref-row input, .ref-row select { flex:1; min-width:0; }
-    .ref-row + .ref-row { margin-top:8px; }
-    .ref-list { margin-top:8px; display:flex; flex-direction:column; gap:6px; }
-    .ref-item { display:flex; align-items:center; gap:8px; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:#fafbfc; font-size:13px; }
-    .ref-item .ref-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .ref-item .ref-meta { color:var(--muted); font-size:12px; white-space:nowrap; }
-    .ref-item input.ref-weight { width:76px; padding:5px 6px; }
-    .ref-item button.remove { padding:4px 10px; background:#fff; color:var(--text); border:1px solid var(--line); font-weight:500; font-size:12px; }
-    .time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
-    .play-state { margin-left:auto; color:var(--muted); font-size:12px; }
-    .metrics { margin-top:8px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
-    canvas.waveform { display:block; width:100%; height:110px; border-radius:6px; background:#f0f2f6; cursor:pointer; }
-    input.seek { width:100%; padding:0; margin:10px 0 0; border:0; background:transparent; accent-color:var(--accent); cursor:pointer; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font: 13.5px/1.5 var(--font);
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    a { color: var(--accent); text-decoration: none; }
+    ::selection { background: var(--accent-soft); }
+
+    .grow { flex: 1; min-width: 0; }
+    .faint { color: var(--faint); }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .num { font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--mono); font-size: 12px; }
+
+    /* ---------- top bar ---------- */
+    .topbar { position: sticky; top: 0; z-index: 30; background: var(--bg); border-bottom: 1px solid var(--line); }
+    .topbar-inner { max-width: 1180px; margin: 0 auto; padding: 11px 24px; display: flex; align-items: center; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-mark { width: 30px; height: 30px; border-radius: var(--radius); background: var(--accent); color: #fff; display: grid; place-items: center; flex: none; }
+    .brand-text { min-width: 0; }
+    .brand-name { font-weight: 650; font-size: 15px; line-height: 1.25; display: flex; align-items: center; gap: 6px; letter-spacing: -0.1px; }
+    .brand-tag { font-size: 10.5px; font-weight: 650; letter-spacing: 0.4px; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+    .brand-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }
+
+    /* ---------- controls ---------- */
+    .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); overflow: hidden; background: var(--panel); }
+    .seg button { border: 0; background: transparent; height: 28px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer; color: var(--muted); font-size: 12.5px; transition: background 0.12s, color 0.12s; }
+    .seg button + button { border-left: 1px solid var(--line); }
+    .seg button:hover { color: var(--text); background: var(--panel-2); }
+    .seg button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .seg button.icon-only { width: 32px; padding: 0; }
+    .seg button svg { display: block; }
+
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); cursor: pointer; white-space: nowrap; font-size: 13px; line-height: 1; transition: background 0.12s, border-color 0.12s, color 0.12s, filter 0.12s; }
+    .btn:hover:not(:disabled) { background: var(--panel-2); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn:focus-visible, .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+    .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.07); }
+    .btn.soft { background: var(--accent-soft); border-color: transparent; color: var(--accent); font-weight: 600; }
+    .btn.soft:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+    .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+    .btn.ghost:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+    .btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+    .btn.lg { height: 38px; padding: 0 22px; font-size: 14px; border-radius: 7px; }
+    .btn.icon { width: 32px; padding: 0; }
+    .btn.icon.sm { width: 28px; padding: 0; }
+    .btn svg { flex: none; }
+
+    .input, .select, textarea { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); outline: none; transition: border-color 0.12s, box-shadow 0.12s; }
+    textarea { height: auto; padding: 10px 12px; resize: vertical; line-height: 1.65; min-height: 132px; font-size: 14px; }
+    .input:focus, .select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .input:disabled, .select:disabled { opacity: 0.5; cursor: not-allowed; }
+    textarea::placeholder, .input::placeholder { color: var(--faint); }
+    .select { appearance: none; -webkit-appearance: none; padding-right: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%239a9aa4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; }
+
+    .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .field > label, .field > .label { font-size: 12px; color: var(--muted); font-weight: 500; display: flex; align-items: center; gap: 6px; }
+    .hint { color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--panel-2); color: var(--muted); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); display: inline-block; flex: none; }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.bad { background: var(--bad); }
+    .dot.run { background: var(--accent); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 50% { opacity: 0.35; } }
+
+    /* ---------- layout ---------- */
+    main.page { flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 18px 24px 28px; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+    .stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .side-inner { position: sticky; top: 66px; }
+
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; min-width: 0; }
+    .card-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; margin: 0 0 10px; min-height: 22px; }
+
+    /* ---------- text card ---------- */
+    .action-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+    .mode-field { display: flex; align-items: center; gap: 8px; }
+    .mode-field > span { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .mode-field .select { width: auto; min-width: 116px; }
+    .notice { margin-top: 10px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text); font-size: 12.5px; line-height: 1.5; }
+    .notice.error { background: var(--bad-soft); color: var(--bad); }
+
+    /* ---------- reference card ---------- */
+    .ref-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ref-tools .select { flex: 1; min-width: 160px; width: auto; }
+    .file-btn { position: relative; cursor: pointer; }
+    .file-btn:has(input:disabled) { opacity: 0.5; pointer-events: none; }
+    .file-btn:has(input:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .sr-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0 0 0 0); }
+    .ref-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .ref-list:empty { display: none; }
+    .ref-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); font-size: 13px; }
+    .ref-item .ref-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+    .ref-item .ref-meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .ref-item input.ref-weight { width: 72px; height: 28px; padding: 0 8px; text-align: right; }
+    .ref-item button.remove { height: 28px; padding: 0 8px; }
+    .ref-card .hint { margin-top: 8px; }
+
+    /* ---------- result ---------- */
+    .result-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+    .time { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .play-state { margin-left: auto; color: var(--muted); font-size: 12px; }
+    canvas.waveform { display: block; width: 100%; height: 96px; border-radius: var(--radius-sm); background: var(--panel-2); cursor: pointer; }
+    input.seek { width: 100%; margin: 8px 0 0; padding: 0; height: 18px; border: 0; background: transparent; accent-color: var(--accent); cursor: pointer; }
+    .result-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+    .metrics { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    #player { display: none; }
+
+    /* ---------- footer ---------- */
+    .statusbar { margin-top: auto; border-top: 1px solid var(--line); background: var(--panel); }
+    .statusbar-inner { max-width: 1180px; margin: 0 auto; padding: 0 24px; min-height: 34px; display: flex; align-items: center; gap: 16px; font-size: 12px; color: var(--muted); overflow-x: auto; white-space: nowrap; }
+    .statusbar .item { display: inline-flex; align-items: center; gap: 6px; }
+    .statusbar b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: 1fr; }
+      .side-inner { position: static; }
+    }
+    @media (max-width: 640px) {
+      .topbar-inner { padding: 10px 14px; }
+      .brand-sub { display: none; }
+      main.page { padding: 14px 14px 22px; }
+      .statusbar-inner { padding: 0 14px; }
+      .result-foot { flex-wrap: wrap; }
+    }
   </style>
+  <script>
+    try {
+      var savedTheme = localStorage.getItem('bv2-onnx-theme');
+      if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.setAttribute('data-theme', savedTheme);
+    } catch (e) { /* storage unavailable */ }
+  </script>
 </head>
 <body>
-<main>
-  <h1>BertVITS2pp · ONNX 合成</h1>
-  <div class="sub">纯 ONNX Runtime 推理，长文本按 75 字上限强制切句，逐句合成防止显存溢出。</div>
-
-  <label for="model">模型（基础 / 微调）</label>
-  <div class="ref-row">
-    <select id="model" aria-label="选择模型"></select>
-    <button id="refresh-models" class="secondary" type="button">刷新列表</button>
-  </div>
-  <div class="hint" id="model-hint">正在读取模型列表…</div>
-
-  <label for="text">合成文本</label>
-  <textarea id="text" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
-
-  <label for="reference-audio">参考音频（声线克隆，可多段，仅 WAV）</label>
-  <div class="ref-row">
-    <input id="reference-audio" type="file" accept=".wav,audio/wav" multiple>
-    <button id="clear-reference" class="secondary" type="button" style="display:none">清空</button>
-  </div>
-  <div class="ref-row">
-    <select id="reference-select" aria-label="从 references 添加已有参考音频">
-      <option value="">从 references 添加已有 WAV…</option>
-    </select>
-    <button id="refresh-references" class="secondary" type="button">刷新列表</button>
-  </div>
-  <div id="reference-list" class="ref-list"></div>
-  <div class="hint" id="reference-notice">仅支持 WAV 参考音频，可添加多段（每段建议 3~10 秒，最长 30 秒），按权重混合声纹；未添加时使用下面的 speaker 编号。</div>
-
-  <div class="grid">
-    <div><label for="speaker">speaker</label><input id="speaker" type="number" min="0" value="0"><div class="hint" id="speaker-hint"></div></div>
-    <div><label for="language">language</label>
-      <select id="language">
-        <option value="chinese" selected>chinese</option>
-        <option value="english">english</option>
-        <option value="japanese">japanese</option>
-        <option value="korean">korean</option>
-        <option value="auto">auto</option>
-      </select>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4"/></svg>
+      </span>
+      <div class="brand-text">
+        <div class="brand-name">BertVITS2pp <span class="brand-tag">ONNX</span></div>
+        <div class="brand-sub">纯 ONNX Runtime 推理，长文本按 75 字上限强制切句，逐句合成</div>
+      </div>
     </div>
-    <div><label for="mode">输出模式</label>
-      <select id="mode"><option value="stream" selected>流式播放</option><option value="full">全量合成</option></select>
+    <div class="topbar-right">
+      <div class="seg theme-seg" role="group" aria-label="主题切换">
+        <button type="button" class="icon-only active" data-theme-mode="system" aria-pressed="true" aria-label="跟随系统" title="跟随系统">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        </button>
+        <button type="button" class="icon-only" data-theme-mode="light" aria-pressed="false" aria-label="浅色" title="浅色">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button type="button" class="icon-only" data-theme-mode="dark" aria-pressed="false" aria-label="深色" title="深色">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
     </div>
-    <div><label for="noise-scale">noise_scale</label><input id="noise-scale" type="number" step="0.05" min="0" value="0.6"></div>
-    <div><label for="noise-scale-w">noise_scale_w</label><input id="noise-scale-w" type="number" step="0.05" min="0" value="0.8"></div>
-    <div><label for="length-scale">length_scale</label><input id="length-scale" type="number" step="0.05" min="0.1" value="1.0"></div>
-    <div><label for="sdp-ratio">sdp_ratio</label><input id="sdp-ratio" type="number" step="0.05" min="0" max="1" value="0.5"></div>
-    <div><label for="seed">seed（留空随机）</label><input id="seed" type="number" value="20261225"></div>
-    <div><label for="max-chars">强制切分字数（≤75）</label><input id="max-chars" type="number" min="1" max="75" value="75"></div>
-    <div><label for="sentence-pause">句间停顿（秒）</label><input id="sentence-pause" type="number" step="0.05" min="0" value="0.2"></div>
-    <div><label for="clause-pause">分句停顿（秒）</label><input id="clause-pause" type="number" step="0.05" min="0" value="0.1"></div>
   </div>
+</header>
 
-  <div class="row">
-    <button id="synth">合成</button>
-    <a id="download" class="download" download="synthesis.wav">下载 WAV</a>
-    <span id="status">就绪</span>
-  </div>
+<main class="page">
+  <div class="layout">
+    <div class="col-main stack">
+      <section class="card">
+        <div class="card-title">
+          <span class="grow">合成文本</span>
+          <span class="faint small num" id="char-count">0 字</span>
+        </div>
+        <textarea id="text" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
+        <div class="action-bar">
+          <div class="mode-field">
+            <span>输出模式</span>
+            <select id="mode" class="select">
+              <option value="stream" selected>流式播放</option>
+              <option value="full">全量合成</option>
+            </select>
+          </div>
+          <span class="grow"></span>
+          <button id="synth" class="btn primary lg" type="button">合成</button>
+        </div>
+        <div class="notice" id="notice" style="display:none"></div>
+      </section>
 
-  <div class="result" id="result">
-    <div class="result-head">
-      <button id="play-toggle" class="play" type="button">▶ 播放</button>
-      <span id="time" class="time">00:00.0 / 00:00.0</span>
-      <span id="play-state" class="play-state">就绪</span>
+      <section class="card ref-card">
+        <div class="card-title">
+          <span class="grow">参考音频（声线克隆）</span>
+          <span class="chip">仅 WAV · 可多段</span>
+        </div>
+        <div class="ref-tools">
+          <label class="btn sm file-btn" for="reference-audio">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
+            添加 WAV
+            <input id="reference-audio" class="sr-input" type="file" accept=".wav,audio/wav" multiple>
+          </label>
+          <select id="reference-select" class="select" aria-label="从 references 添加已有参考音频">
+            <option value="">从 references 添加已有 WAV…</option>
+          </select>
+          <button id="refresh-references" class="btn sm ghost" type="button" title="刷新 references 列表">刷新</button>
+          <button id="clear-reference" class="btn sm ghost" type="button" style="display:none">清空</button>
+        </div>
+        <div id="reference-list" class="ref-list"></div>
+        <div class="hint" id="reference-notice">仅支持 WAV 参考音频，可添加多段（每段建议 3~10 秒，最长 30 秒），按权重混合声纹；未添加时使用右侧的 speaker 编号。</div>
+      </section>
+
+      <section class="card result" id="result" style="display:none">
+        <div class="result-head">
+          <button id="play-toggle" class="btn soft" type="button">▶ 播放</button>
+          <span id="time" class="time">00:00.0 / 00:00.0</span>
+          <span id="play-state" class="play-state">就绪</span>
+        </div>
+        <canvas id="waveform" class="waveform" aria-label="音频波形"></canvas>
+        <input id="seek" class="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+        <div class="result-foot">
+          <div id="metrics" class="metrics"></div>
+          <a id="download" class="btn sm" download="synthesis.wav" style="display:none">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+            下载 WAV
+          </a>
+        </div>
+      </section>
     </div>
-    <canvas id="waveform" class="waveform"></canvas>
-    <input id="seek" class="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
-    <div id="metrics" class="metrics"></div>
+
+    <aside class="col-side">
+      <div class="side-inner stack">
+        <section class="card stack">
+          <div class="field">
+            <label for="model">模型（基础 / 微调）</label>
+            <div class="row">
+              <select id="model" class="select grow" aria-label="选择模型"></select>
+              <button id="refresh-models" class="btn icon" type="button" title="刷新模型列表" aria-label="刷新模型列表">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              </button>
+            </div>
+            <div class="hint" id="model-hint">正在读取模型列表…</div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="speaker">speaker</label>
+              <input id="speaker" class="input" type="number" min="0" value="0">
+            </div>
+            <div class="field">
+              <label for="language">language</label>
+              <select id="language" class="select">
+                <option value="chinese" selected>chinese</option>
+                <option value="english">english</option>
+                <option value="japanese">japanese</option>
+                <option value="korean">korean</option>
+                <option value="auto">auto</option>
+              </select>
+            </div>
+          </div>
+          <div class="hint" id="speaker-hint"></div>
+        </section>
+
+        <section class="card stack">
+          <div class="card-title" style="margin-bottom:0">
+            <span class="grow">合成参数</span>
+            <button id="reset-params" class="btn ghost sm" type="button" title="恢复默认参数">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+              重置
+            </button>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label for="noise-scale">noise_scale</label><input id="noise-scale" class="input" type="number" step="0.05" min="0" value="0.6"></div>
+            <div class="field"><label for="noise-scale-w">noise_scale_w</label><input id="noise-scale-w" class="input" type="number" step="0.05" min="0" value="0.8"></div>
+            <div class="field"><label for="length-scale">length_scale</label><input id="length-scale" class="input" type="number" step="0.05" min="0.1" value="1.0"></div>
+            <div class="field"><label for="sdp-ratio">sdp_ratio</label><input id="sdp-ratio" class="input" type="number" step="0.05" min="0" max="1" value="0.5"></div>
+            <div class="field"><label for="seed">seed（留空随机）</label><input id="seed" class="input" type="number" value="20261225"></div>
+            <div class="field"><label for="max-chars">切分字数（≤75）</label><input id="max-chars" class="input" type="number" min="1" max="75" value="75"></div>
+            <div class="field"><label for="sentence-pause">句间停顿 (s)</label><input id="sentence-pause" class="input" type="number" step="0.05" min="0" value="0.2"></div>
+            <div class="field"><label for="clause-pause">分句停顿 (s)</label><input id="clause-pause" class="input" type="number" step="0.05" min="0" value="0.1"></div>
+          </div>
+        </section>
+      </div>
+    </aside>
   </div>
-  <audio id="player" preload="auto"></audio>
-  <div class="note" id="notice" style="display:none"></div>
 </main>
+
+<footer class="statusbar">
+  <div class="statusbar-inner">
+    <span class="item"><span class="dot" id="status-dot"></span><span id="status">就绪</span></span>
+    <span class="grow"></span>
+    <span class="item"><span class="dot" id="health-dot"></span><span id="health-state">连接中…</span></span>
+    <span class="item">并行 <b id="health-workers">-</b></span>
+    <span class="item">常驻模型 <b id="health-resident">-</b></span>
+    <span class="item">队列上限 <b id="health-queue">-</b></span>
+  </div>
+</footer>
+
+<audio id="player" preload="auto"></audio>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -144,7 +420,13 @@ function fmtTime(seconds) {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 }
 
-/* ---------- 波形视图：按 10ms 分桶增量统计峰值，绘制为细圆角竖条（2px 条宽 + 1px 间隔，接近原项目 wavesurfer 风格）---------- */
+function setStatus(text, kind) {
+  $('status').textContent = text;
+  const dot = $('status-dot');
+  if (dot) dot.className = 'dot' + (kind ? ' ' + kind : '');
+}
+
+/* ---------- 波形视图：按 10ms 分桶增量统计峰值，绘制为细圆角竖条（2px 条宽 + 1px 间隔）---------- */
 const WAVE_BUCKET_SECONDS = 0.01;
 
 class WaveformView {
@@ -157,8 +439,25 @@ class WaveformView {
     this.totalSamples = 0;
     this.progress = 0;
     this.dpr = window.devicePixelRatio || 1;
+    this.colors = {};
+    this.readTheme();
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+  readTheme() {
+    const cs = getComputedStyle(document.documentElement);
+    const pick = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
+    this.colors = {
+      bg: pick('--wave-bg', '#f1f1f4'),
+      axis: pick('--wave-axis', '#e3e3e8'),
+      bar: pick('--wave', '#b9b9c6'),
+      progress: pick('--wave-progress', '#5b5bd6'),
+      cursor: pick('--wave-cursor', '#4a4ab8')
+    };
+  }
+  refreshTheme() {
+    this.readTheme();
+    this.draw();
   }
   reset(rate) {
     this.rate = rate;
@@ -174,6 +473,7 @@ class WaveformView {
     this.dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.round(w * this.dpr);
     this.canvas.height = Math.round(h * this.dpr);
+    this.readTheme();
     this.draw();
   }
   append(floats) {
@@ -200,11 +500,11 @@ class WaveformView {
     const w = this.canvas.width, h = this.canvas.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#f0f2f6';
+    ctx.fillStyle = this.colors.bg;
     ctx.fillRect(0, 0, w, h);
 
     const mid = h / 2;
-    ctx.fillStyle = '#dfe3ea';
+    ctx.fillStyle = this.colors.axis;
     ctx.fillRect(0, Math.round(mid - dpr / 2), w, Math.max(1, Math.round(dpr)));
 
     const peakCount = this.peaks.length;
@@ -231,7 +531,7 @@ class WaveformView {
         if (peak <= 0) continue;
         const amp = Math.max(0.5 * dpr, (peak / maxPeak) * maxAmp);
         const x = i * pitch;
-        ctx.fillStyle = (x + barW / 2) <= played ? '#2563eb' : '#9aa7bd';
+        ctx.fillStyle = (x + barW / 2) <= played ? this.colors.progress : this.colors.bar;
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(x, mid - amp, barW, amp * 2, Math.min(radius, amp));
         else ctx.rect(x, mid - amp, barW, amp * 2);
@@ -240,7 +540,7 @@ class WaveformView {
     }
     if (this.progress > 0) {
       const x = Math.max(0, Math.min(w - 1, Math.round(this.progress * w) - Math.round(dpr / 2)));
-      ctx.fillStyle = '#1d4ed8';
+      ctx.fillStyle = this.colors.cursor;
       ctx.fillRect(x, 0, Math.max(1, Math.round(dpr)), h);
     }
   }
@@ -334,6 +634,37 @@ class StreamPlayback {
 }
 
 const waveform = new WaveformView($('waveform'));
+
+/* ---------- 主题切换：system / light / dark，持久化到 localStorage ---------- */
+const THEME_KEY = 'bv2-onnx-theme';
+const themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+function savedTheme() {
+  try {
+    const value = localStorage.getItem(THEME_KEY);
+    if (value === 'light' || value === 'dark' || value === 'system') return value;
+  } catch (e) { /* storage unavailable */ }
+  return 'system';
+}
+let themeMode = savedTheme();
+function applyTheme(mode) {
+  if (mode === 'system') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', mode);
+  for (const btn of document.querySelectorAll('.theme-seg [data-theme-mode]')) {
+    const active = btn.dataset.themeMode === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  waveform.refreshTheme();
+}
+applyTheme(themeMode);
+for (const btn of document.querySelectorAll('.theme-seg [data-theme-mode]')) {
+  btn.addEventListener('click', () => {
+    themeMode = btn.dataset.themeMode;
+    try { localStorage.setItem(THEME_KEY, themeMode); } catch (e) { /* ignore */ }
+    applyTheme(themeMode);
+  });
+}
+themeMedia.addEventListener('change', () => { if (themeMode === 'system') waveform.refreshTheme(); });
 
 /* ---------- 合成计时与实时因子（RTF = 合成耗时 / 音频时长，越小越快） ---------- */
 let synthStart = null;
@@ -431,7 +762,7 @@ function tick() {
   if (synthStart !== null) {
     const elapsed = (performance.now() - synthStart) / 1000;
     const produced = waveform.duration();
-    $('status').textContent = `合成中… ${elapsed.toFixed(1)} s` + (produced > 0 ? `（已生成 ${produced.toFixed(1)} s 音频）` : '');
+    setStatus(`合成中… ${elapsed.toFixed(1)} s` + (produced > 0 ? `（已生成 ${produced.toFixed(1)} s 音频）` : ''), 'run');
   }
   requestAnimationFrame(tick);
 }
@@ -551,7 +882,7 @@ function renderReferenceList() {
       label.textContent = '权重';
       const weight = document.createElement('input');
       weight.type = 'number';
-      weight.className = 'ref-weight';
+      weight.className = 'input ref-weight';
       weight.min = '0';
       weight.step = '0.1';
       weight.value = String(clip.weight);
@@ -564,7 +895,7 @@ function renderReferenceList() {
     }
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.className = 'remove secondary';
+    remove.className = 'btn sm ghost remove';
     remove.textContent = '移除';
     remove.addEventListener('click', () => {
       referenceClips = referenceClips.filter(item => item.id !== clip.id);
@@ -574,7 +905,7 @@ function renderReferenceList() {
     row.appendChild(remove);
     list.appendChild(row);
   }
-  $('clear-reference').style.display = referenceClips.length ? 'inline-block' : 'none';
+  $('clear-reference').style.display = referenceClips.length ? '' : 'none';
 }
 
 function trackReferenceClip(clip, filePromise) {
@@ -717,7 +1048,7 @@ function setDownload(blob) {
   const link = $('download');
   if (link.href) URL.revokeObjectURL(link.href);
   link.href = URL.createObjectURL(blob);
-  link.style.display = 'inline-block';
+  link.style.display = '';
 }
 
 async function post(path, body) {
@@ -759,14 +1090,14 @@ async function runStream(body) {
         if (msg.sample_rate && msg.sample_rate !== sampleRate) {
           console.warn('sample rate mismatch:', msg.sample_rate, sampleRate);
         }
-        if (msg.notice) { $('notice').textContent = msg.notice; $('notice').style.display = 'block'; }
+        if (msg.notice) { $('notice').className = 'notice'; $('notice').textContent = msg.notice; $('notice').style.display = 'block'; }
         playback.live = false;
       }
     }
   }
   setPlaying(true);
   setDownload(wavBlob(pcmChunks, sampleRate));
-  $('status').textContent = `完成：${chunkCount} 段`;
+  setStatus(`完成：${chunkCount} 段`, 'ok');
 }
 
 async function runFull(body) {
@@ -781,7 +1112,7 @@ async function runFull(body) {
   waveform.setData(floats, sampleRate);
   setPlaying(true);
   Promise.resolve(playback.play()).catch(() => setPlaying(false, '点击播放'));
-  $('status').textContent = `完成：${(blob.size / 2 / sampleRate).toFixed(2)} 秒`;
+  setStatus(`完成：${(blob.size / 2 / sampleRate).toFixed(2)} 秒`, 'ok');
 }
 
 /* ---------- 模型列表：基础模型 + finetuned/ 下的微调模型 ---------- */
@@ -839,8 +1170,17 @@ async function loadModels() {
 
 fetch('/api/health').then(r => r.json()).then(info => {
   $('max-chars').max = String(info.max_segment_chars);
+  $('health-workers').textContent = String(info.workers ?? '-');
+  $('health-resident').textContent = String(info.resident_models ?? '-');
+  $('health-queue').textContent = String(info.max_queue ?? '-');
+  $('health-state').textContent = '服务正常';
+  $('health-dot').className = 'dot ok';
   loadModels();
-}).catch(() => loadModels());
+}).catch(() => {
+  $('health-state').textContent = '服务未连接';
+  $('health-dot').className = 'dot bad';
+  loadModels();
+});
 
 $('reference-audio').addEventListener('change', () => {
   const input = $('reference-audio');
@@ -858,7 +1198,7 @@ $('refresh-references').addEventListener('click', () => loadReferenceList());
 $('clear-reference').addEventListener('click', resetReference);
 $('model').addEventListener('change', () => {
   applyModel($('model').value);
-  $('status').textContent = '就绪';
+  setStatus('就绪', '');
 });
 $('refresh-models').addEventListener('click', () => loadModels());
 
@@ -872,11 +1212,38 @@ window.addEventListener('pointerup', () => { seeking = false; });
 $('seek').addEventListener('input', () => seekTo(+$('seek').value / 1000));
 $('player').addEventListener('ended', () => setPlaying(false, '播放结束'));
 
+function updateCharCount() {
+  $('char-count').textContent = `${$('text').value.length} 字`;
+}
+$('text').addEventListener('input', updateCharCount);
+updateCharCount();
+
+$('reset-params').addEventListener('click', () => {
+  $('noise-scale').value = '0.6';
+  $('noise-scale-w').value = '0.8';
+  $('length-scale').value = '1.0';
+  $('sdp-ratio').value = '0.5';
+  $('seed').value = '20261225';
+  const maxChars = Number($('max-chars').max) || 75;
+  $('max-chars').value = String(Math.min(75, maxChars));
+  $('sentence-pause').value = '0.2';
+  $('clause-pause').value = '0.1';
+});
+
+window.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    event.preventDefault();
+    if (!$('synth').disabled) $('synth').click();
+  }
+});
+
 $('synth').addEventListener('click', async () => {
   const button = $('synth');
   button.disabled = true;
-  $('status').textContent = '合成中…';
+  button.textContent = '合成中…';
+  setStatus('合成中…', 'run');
   $('notice').style.display = 'none';
+  $('notice').className = 'notice';
   ensureContext();
   beginResult();
   synthModelLabel = activeModelLabel;
@@ -903,13 +1270,15 @@ $('synth').addEventListener('click', async () => {
     else await runFull(body);
     completed = true;
   } catch (err) {
-    $('status').textContent = '失败';
+    setStatus('失败', 'bad');
+    $('notice').className = 'notice error';
     $('notice').textContent = String(err.message || err);
     $('notice').style.display = 'block';
   } finally {
     const elapsed = stopTiming();
     if (completed) showMetrics(elapsed);
     button.disabled = false;
+    button.textContent = '合成';
   }
 });
 
