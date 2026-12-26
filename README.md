@@ -41,7 +41,7 @@ python-3.13.10-embed-amd64/python.exe -m pip install -r requirements.txt
 `models/*.onnx` 与 `models/*.npy` 被 `.gitignore` 忽略，克隆后需在父项目（有 torch）中重新导出：
 
 ```bash
-cd E:/AIengine/BertVITS2pp
+# 在父项目根目录（含 models/、wrappers/、tokenizer/ 的 BertVITS2pp 目录）下执行
 runtime/python/python.exe bertVITS2pponnx/exporter/export_all.py
 runtime/python/python.exe bertVITS2pponnx/exporter/export_bert.py
 runtime/python/python.exe bertVITS2pponnx/exporter/export_reference.py

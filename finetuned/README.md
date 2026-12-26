@@ -37,7 +37,7 @@ finetuned/
   "display_name": "我的声线",
   "description": "基于 dataset-x 微调，约 2000 步",
   "base_model": "BertVITS2pp",
-  "source_checkpoint": "E:/AIengine/BertVITS2pp/pretrained/BertVITS2pp/checkpoint.pt",
+  "source_checkpoint": "pretrained/BertVITS2pp/checkpoint.pt",
   "created_at": "2026-12-26"
 }
 ```
