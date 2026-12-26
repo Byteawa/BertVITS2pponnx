@@ -203,15 +203,18 @@
     .result-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
     .time { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
     .play-state { margin-left: auto; color: var(--muted); font-size: 12px; }
-    canvas.waveform { display: block; width: 100%; height: 96px; border-radius: var(--radius-sm); background: var(--panel-2); cursor: pointer; }
+    canvas.waveform { display: block; width: 100%; height: 56px; border-radius: var(--radius-sm); background: var(--panel-2); cursor: pointer; }
     input.seek { width: 100%; margin: 8px 0 0; padding: 0; height: 18px; border: 0; background: transparent; accent-color: var(--accent); cursor: pointer; }
     .result-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
     .metrics { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
     #player { display: none; }
 
     /* ---------- queue / job lists ---------- */
-    .queue-card .card-title { margin-bottom: 4px; }
-    .job-section + .job-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .queue-card .card-title { margin-bottom: 10px; }
+    .queue-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 16px; align-items: start; }
+    .queue-panel { min-width: 0; display: flex; flex-direction: column; }
+    .queue-panel.wait { padding-left: 16px; border-left: 1px solid var(--line); }
+    .job-sub { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
     .job-sec-head { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; font-size: 12.5px; font-weight: 600; }
     .job-sec-head .count { font-size: 11.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
     .job-list { display: flex; flex-direction: column; gap: 6px; }
@@ -233,6 +236,8 @@
     .job-actions .btn.danger:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
     @media (max-width: 640px) {
       .job-meta { gap: 2px 8px; }
+      .queue-grid { grid-template-columns: 1fr; gap: 12px; }
+      .queue-panel.wait { padding-left: 0; border-left: 0; padding-top: 12px; border-top: 1px solid var(--line); }
     }
 
     /* ---------- footer ---------- */
@@ -299,17 +304,17 @@
         <textarea id="text" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
         <div class="action-bar">
           <div class="mode-field">
-            <span title="仅对「合成」按钮生效；添加到队列的任务始终全量合成">合成方式</span>
-            <select id="mode" class="select" title="仅对「合成」按钮生效；添加到队列的任务始终全量合成">
+            <span title="仅对「合成」按钮生效；加入队列的任务始终全量合成">合成方式</span>
+            <select id="mode" class="select" title="仅对「合成」按钮生效；加入队列的任务始终全量合成">
               <option value="stream" selected>流式播放</option>
               <option value="full">全量合成</option>
             </select>
           </div>
           <span class="grow"></span>
-          <button id="add-queue" class="btn soft lg" type="button" title="按当前文本与参数添加排队任务（始终全量合成，合成进行中也可添加）">添加到队列</button>
+          <button id="add-queue" class="btn soft lg" type="button" title="按当前文本与参数加入队列（始终全量合成，合成进行中也可添加）">加入队列</button>
           <button id="synth" class="btn primary lg" type="button">合成</button>
         </div>
-        <div class="hint" id="mode-hint">流式播放 / 全量合成仅对「合成」按钮生效；「添加到队列」的任务始终全量合成。</div>
+        <div class="hint" id="mode-hint">流式播放 / 全量合成仅对「合成」按钮生效；「加入队列」的任务始终全量合成。</div>
         <div class="notice" id="notice" style="display:none"></div>
       </section>
 
@@ -353,20 +358,22 @@
 
       <section class="card queue-card" id="queue-card">
         <div class="card-title">
-          <span class="grow">生成队列</span>
+          <span class="grow">合成任务</span>
           <span class="hint" id="queue-hint">并行上限读取中…</span>
         </div>
-        <div class="job-section">
-          <div class="job-sec-head"><span class="dot run"></span><span>正在生成的</span><span class="count" id="count-running">0</span></div>
-          <div class="job-list" id="list-running"></div>
-        </div>
-        <div class="job-section">
-          <div class="job-sec-head"><span class="dot warn"></span><span>排队的</span><span class="count" id="count-queued">0</span></div>
-          <div class="job-list" id="list-queued"></div>
-        </div>
-        <div class="job-section">
-          <div class="job-sec-head"><span class="dot ok"></span><span>生成好的</span><span class="count" id="count-done">0</span></div>
-          <div class="job-list" id="list-done"></div>
+        <div class="queue-grid">
+          <div class="queue-panel">
+            <div class="job-sec-head"><span class="dot ok"></span><span>已完成</span><span class="count" id="count-done">0</span></div>
+            <div class="job-list" id="list-done"></div>
+          </div>
+          <div class="queue-panel wait">
+            <div class="job-sec-head"><span class="dot run"></span><span>合成中</span><span class="count" id="count-running">0</span></div>
+            <div class="job-list" id="list-running"></div>
+            <div class="job-sub">
+              <div class="job-sec-head"><span class="dot warn"></span><span>排队中</span><span class="count" id="count-queued">0</span></div>
+              <div class="job-list" id="list-queued"></div>
+            </div>
+          </div>
         </div>
       </section>
     </div>
@@ -480,8 +487,10 @@ function setStatus(text, kind) {
   if (dot) dot.className = 'dot' + (kind ? ' ' + kind : '');
 }
 
-/* ---------- 波形视图：按 10ms 分桶增量统计峰值，绘制为细圆角竖条（2px 条宽 + 1px 间隔）---------- */
-const WAVE_BUCKET_SECONDS = 0.01;
+/* ---------- 波形视图：2ms 分桶统计峰值，绘制为 2px 细竖条（2px 间隔），观感对齐父项目 ---------- */
+const WAVE_BUCKET_SECONDS = 0.002;
+const WAVE_BAR_WIDTH = 2;
+const WAVE_BAR_GAP = 2;
 
 class WaveformView {
   constructor(canvas) {
@@ -521,13 +530,21 @@ class WaveformView {
     this.progress = 0;
     this.draw();
   }
+  ensureSize() {
+    const cssW = Math.floor(this.canvas.clientWidth);
+    const cssH = Math.floor(this.canvas.clientHeight);
+    if (cssW < 1 || cssH < 1) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(cssW * dpr);
+    const h = Math.round(cssH * dpr);
+    if (this.canvas.width === w && this.canvas.height === h && this.dpr === dpr) return;
+    this.dpr = dpr;
+    this.canvas.width = w;
+    this.canvas.height = h;
+  }
   resize() {
-    const w = Math.max(1, Math.floor(this.canvas.clientWidth));
-    const h = Math.max(1, Math.floor(this.canvas.clientHeight));
-    this.dpr = window.devicePixelRatio || 1;
-    this.canvas.width = Math.round(w * this.dpr);
-    this.canvas.height = Math.round(h * this.dpr);
     this.readTheme();
+    this.ensureSize();
     this.draw();
   }
   append(floats) {
@@ -550,6 +567,7 @@ class WaveformView {
   }
   duration() { return this.totalSamples / this.rate; }
   draw() {
+    this.ensureSize();
     const ctx = this.ctx, dpr = this.dpr;
     const w = this.canvas.width, h = this.canvas.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -567,23 +585,24 @@ class WaveformView {
       if (this.peaks[j] > maxPeak) maxPeak = this.peaks[j];
     }
     if (peakCount > 0 && maxPeak > 0) {
-      /* 2 CSS px 条宽 + 1 CSS px 间隔，按设备像素对齐避免模糊 */
-      const barW = Math.max(2, Math.round(2 * dpr));
-      const gap = Math.max(1, Math.round(1 * dpr));
+      /* 2 CSS px 条宽 + 2 CSS px 间隔，按设备像素对齐保持清晰 */
+      const barW = Math.max(2, Math.round(WAVE_BAR_WIDTH * dpr));
+      const gap = Math.max(2, Math.round(WAVE_BAR_GAP * dpr));
       const pitch = barW + gap;
       const bars = Math.max(1, Math.floor((w + gap) / pitch));
       const played = this.progress * w;
-      const maxAmp = Math.max(1, mid - 3 * dpr);
+      const maxAmp = Math.max(2, mid - 3 * dpr);
+      const minAmp = Math.max(1.5 * dpr, 1);
       const radius = barW / 2;
       for (let i = 0; i < bars; i++) {
         const from = Math.floor(i * peakCount / bars);
-        const to = Math.max(from + 1, Math.floor((i + 1) * peakCount / bars));
+        const to = Math.min(peakCount, Math.max(from + 1, Math.floor((i + 1) * peakCount / bars)));
         let peak = 0;
-        for (let j = from; j < to && j < peakCount; j++) {
+        for (let j = from; j < to; j++) {
           if (this.peaks[j] > peak) peak = this.peaks[j];
         }
         if (peak <= 0) continue;
-        const amp = Math.max(0.5 * dpr, (peak / maxPeak) * maxAmp);
+        const amp = Math.max(minAmp, (peak / maxPeak) * maxAmp);
         const x = i * pitch;
         ctx.fillStyle = (x + barW / 2) <= played ? this.colors.progress : this.colors.bar;
         ctx.beginPath();
@@ -1188,7 +1207,7 @@ function createSseParser(onMessage) {
   };
 }
 
-/* ---------- 任务队列：正在生成 / 排队 / 生成好的 ---------- */
+/* ---------- 合成任务：左侧已完成 / 右侧合成中与排队中 ---------- */
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -1254,7 +1273,7 @@ function renderRunningList() {
   list.replaceChildren();
   $('count-running').textContent = String(runningJobs.length);
   if (!runningJobs.length) {
-    list.appendChild(el('div', 'job-empty', '暂无正在生成的任务'));
+    list.appendChild(el('div', 'job-empty', '暂无合成中的任务'));
     return;
   }
   for (const job of runningJobs) {
@@ -1289,7 +1308,7 @@ function renderQueuedList() {
   list.replaceChildren();
   $('count-queued').textContent = String(jobQueue.length);
   if (!jobQueue.length) {
-    list.appendChild(el('div', 'job-empty', '队列为空'));
+    list.appendChild(el('div', 'job-empty', '暂无排队任务'));
     return;
   }
   jobQueue.forEach((job, index) => {
@@ -1322,7 +1341,7 @@ function renderDoneList() {
   list.replaceChildren();
   $('count-done').textContent = String(doneJobs.length);
   if (!doneJobs.length) {
-    list.appendChild(el('div', 'job-empty', '暂无生成结果'));
+    list.appendChild(el('div', 'job-empty', '暂无已完成任务'));
     return;
   }
   for (const job of doneJobs) {
@@ -1406,7 +1425,7 @@ function completeJob(job, result) {
   doneJobs.unshift(job);
   renderJobs();
   pumpQueue();
-  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus('队列已完成', 'ok');
+  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus('全部任务已完成', 'ok');
 }
 
 function failJob(job, error) {
@@ -1420,7 +1439,7 @@ function failJob(job, error) {
   if (selectedJobId === job.id) clearPreview();
   renderJobs();
   pumpQueue();
-  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus('队列任务失败', 'bad');
+  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus('任务失败', 'bad');
 }
 
 function pumpQueue() {
@@ -1743,10 +1762,10 @@ $('add-queue').addEventListener('click', async () => {
     jobQueue.push(job);
     renderQueuedList();
     pumpQueue();
-    if (job.status === 'running') setStatus(`已开始生成：任务 #${job.id}`, 'ok');
+    if (job.status === 'running') setStatus(`已开始合成：任务 #${job.id}`, 'ok');
     else setStatus(`已加入队列：第 ${jobQueue.indexOf(job) + 1} 位`, 'ok');
   } catch (err) {
-    setStatus('未加入队列', 'bad');
+    setStatus('未加入任务', 'bad');
     showNotice(String(err.message || err), 'error');
   } finally {
     queueAdding = false;
