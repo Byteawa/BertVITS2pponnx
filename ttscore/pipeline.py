@@ -10,6 +10,7 @@ import numpy as np
 
 from .audio import read_wav
 from .config import load_config
+from .integrity import verify_model_onnx
 from .reference import blend_reference_embeddings, reference_embedding
 from .sessions import OnnxSessions
 from .speaker import SpeakerBank
@@ -72,6 +73,12 @@ class BertVITS2ppCore:
         options: SynthOptions | None = None,
     ) -> None:
         self.config = load_config(model_dir)
+        self.integrity = verify_model_onnx(self.config.model_dir, shared_dir=self.config.shared_dir)
+        if self.integrity.missing:
+            raise FileNotFoundError(
+                f"Missing ONNX shard(s) for model {self.config.model_dir}: "
+                + ", ".join(self.integrity.missing)
+            )
         if sessions is not None:
             self.sessions = sessions
         else:

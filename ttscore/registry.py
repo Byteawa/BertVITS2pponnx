@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import DEFAULT_MODEL_DIR, find_model_asset
+from .integrity import verify_base_onnx
 
 FINETUNED_DIR = Path(
     os.environ.get("BERTVITS2PP_FINETUNED_DIR") or Path(__file__).resolve().parent.parent / "finetuned"
@@ -168,14 +169,18 @@ def inspect_model(
                     f"Speaker map IDs out of range 0..{speaker_count - 1}: {out_of_range}"
                 )
 
-    # Shared BERT assets: folder-local wins, otherwise the base models folder.
+    # Shared BERT/reference assets: folder-local wins, otherwise the base models folder.
     for filename, label in (
         ("bert.onnx", "BERT ONNX"),
         ("bert_config.json", "BERT config"),
         ("bert_tokenizer.json", "BERT tokenizer"),
+        ("reference_encoder.onnx", "reference encoder ONNX"),
     ):
         if find_model_asset(folder, filename, shared) is None:
             errors.append(f"Missing {label}: {filename} (searched {folder} and {shared})")
+
+    if builtin:
+        warnings.extend(verify_base_onnx(folder).warnings)
 
     bert_config_path = find_model_asset(folder, "bert_config.json", shared)
     if bert_config_path is not None and model_cfg is not None:
@@ -191,7 +196,7 @@ def inspect_model(
             errors.append(f"BERT/model config compatibility check failed: {exc}")
 
     reference_supported = find_model_asset(folder, "reference_encoder.onnx", shared) is not None
-    valid = not missing and not errors
+    valid = not missing and not errors  # hash mismatches are warnings only
     return ModelInfo(
         id=model_id,
         display_name=display_name,

@@ -307,6 +307,7 @@
 
 <main class="page">
   <div class="notice error" id="language-warning" role="alert" style="display:none; margin:0 0 12px"></div>
+  <div class="notice error" id="model-integrity-warning" role="alert" style="display:none; margin:0 0 12px"></div>
   <div class="layout">
     <div class="col-main stack">
       <section class="card">
@@ -1407,6 +1408,21 @@ function showLanguageModelWarning(info) {
   }
 }
 
+function showModelIntegrityWarning(info) {
+  const banner = $('model-integrity-warning');
+  if (!banner) return;
+  const mi = info && info.model_integrity;
+  const items = mi && Array.isArray(mi.mismatches) ? mi.mismatches : [];
+  if (items.length) {
+    const detail = items.map(m => `${m.file}（期望 ${m.expected}，实际 ${m.actual}）`).join('；');
+    banner.textContent = `模型 ONNX 文件 SHA-256 校验失败：${detail}。仅警告，服务继续使用这些文件。`;
+    banner.style.display = 'block';
+  } else {
+    banner.style.display = 'none';
+    banner.textContent = '';
+  }
+}
+
 async function loadModels() {
   const keep = $('model').value;
   try {
@@ -1441,6 +1457,7 @@ fetch('/api/health').then(r => r.json()).then(info => {
   $('health-state').textContent = '服务正常';
   $('health-dot').className = 'dot ok';
   showLanguageModelWarning(info);
+  showModelIntegrityWarning(info);
   loadModels();
   pumpQueue();
 }).catch(() => {

@@ -17,6 +17,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ttscore import FINETUNED_DIR
+from ttscore.integrity import verify_base_onnx
 from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
     DEFAULT_LANGUAGE_MODEL_PATH,
     model_status,
@@ -57,6 +58,15 @@ def language_model_warning() -> str | None:
         "已拒绝使用该文件，language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。"
         "运行 `python ttscli/main.py --download-language-model` 重新下载。"
     )
+
+
+def report_model_integrity(integrity) -> None:
+    """Print red startup warnings for ONNX SHA-256 mismatches (never refuses startup)."""
+    for item in integrity.mismatches:
+        _write_red_stderr(
+            f"[WebUI] 模型 ONNX 文件 SHA-256 校验失败（仅警告，继续使用）："
+            f"{item.filename}（{item.path}）；期望 {item.expected}，实际 {item.actual}"
+        )
 
 
 def _write_red_stderr(message: str) -> None:
@@ -264,6 +274,8 @@ def main(argv=None) -> int:
         )
     except ValueError as exc:
         raise SystemExit(f"Cannot start WebUI: {exc}") from exc
+    manager = server.RequestHandlerClass.manager
+    report_model_integrity(verify_base_onnx(manager.base_dir))
     print(
         f"WebUI listening on http://{args.host}:{args.port} "
         f"(workers={args.workers}, resident_models={args.resident_models}, max_queue={args.max_queue})",

@@ -58,4 +58,6 @@ finetuned/
 
 ## 校验
 
-每个子目录会被检查：必需文件是否存在、JSON/`.npy` 能否解析、说话人表 ID 是否在范围内、BERT 资产是否能在自身或基础 `models/` 中解析、BERT `hidden_size` 与 `model_config.json` 的 `bert_channels` 是否一致。无效目录会在 `--list-models` / `/api/models` 中标记为 invalid 并给出原因，CLI 与 WebUI 不会选用。
+每个子目录会被检查：必需文件是否存在、JSON/`.npy` 能否解析、说话人表 ID 是否在范围内、BERT 与 `reference_encoder.onnx` 资产是否能在自身或基础 `models/` 中解析、BERT `hidden_size` 与 `model_config.json` 的 `bert_channels` 是否一致。无效目录会在 `--list-models` / `/api/models` 中标记为 invalid 并给出原因，CLI 与 WebUI 不会选用。
+
+基础 `models/` 的 6 个 ONNX 由 `ttscore/integrity.py` 做 SHA-256 校验：缺失拒绝启动；不一致仅红色警告并继续使用（无下载方案、无强制参数）。微调目录本地的分片不按基础哈希判定，仅回退到基础 `models/` 的共享文件按基础哈希校验。

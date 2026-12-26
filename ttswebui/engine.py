@@ -29,6 +29,7 @@ from ttscore import (
 )
 from ttscore.config import DEFAULT_MODEL_DIR
 from ttscore.frontend.text import TextFrontend
+from ttscore.integrity import verify_base_onnx, verify_model_onnx
 from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
     DEFAULT_LANGUAGE_MODEL_PATH,
     model_status,
@@ -317,6 +318,12 @@ class WebUIModelManager:
         self._running_by_model: dict[tuple[str, str], int] = {}
         self._running = 0
         self._last_used_id: str | None = None
+        base_integrity = verify_base_onnx(self.base_dir)
+        if base_integrity.missing:
+            raise ValueError(
+                f"Missing base ONNX shard(s) in {self.base_dir}: "
+                + ", ".join(base_integrity.missing)
+            )
         initial = resolve_model(default_model, finetuned_dir=self.finetuned_dir, base_dir=self.base_dir)
         self._default_id = initial.id
 
@@ -379,6 +386,7 @@ class WebUIModelManager:
                 "path": str(DEFAULT_LANGUAGE_MODEL_PATH),
                 "status": model_status(),
             },
+            "model_integrity": verify_model_onnx(info.path, shared_dir=self.base_dir).to_dict(),
         }
 
     def _fail_waiting_locked(self, key: tuple[str, str], error: Exception) -> None:

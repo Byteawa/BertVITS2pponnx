@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -107,6 +108,35 @@ def print_models(finetuned_dir: str) -> None:
             print(f"    warning: {warning}")
 
 
+def _write_red_stderr(message: str) -> None:
+    """Print a warning in red on a terminal (plain text when stderr is redirected)."""
+    if sys.stderr.isatty():
+        if os.name == "nt":
+            try:
+                import ctypes
+
+                kernel32 = ctypes.windll.kernel32
+                handle = kernel32.GetStdHandle(-12)
+                mode = ctypes.c_uint32()
+                if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                    kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+            except Exception:
+                pass
+        message = f"\x1b[31m{message}\x1b[0m"
+    sys.stderr.write(message + "\n")
+    sys.stderr.flush()
+
+
+def report_model_integrity(integrity) -> None:
+    """Print red startup warnings for ONNX SHA-256 mismatches (never refuses startup)."""
+    for item in integrity.mismatches:
+        _write_red_stderr(
+            f"[CLI] Model ONNX SHA-256 mismatch (warning only, continuing): "
+            f"{item.filename} at {item.path} "
+            f"(expected {item.expected}, got {item.actual})"
+        )
+
+
 def download_language_model_cli() -> None:
     """Download the full language ID model on explicit request, verifying SHA-256."""
     if model_status() == "ok":
@@ -182,8 +212,12 @@ def main(argv=None) -> int:
         seed=args.seed,
     )
     try:
+        core = BertVITS2ppCore(model_path, options=options)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    report_model_integrity(core.integrity)
+    try:
         if args.features is not None:
-            core = BertVITS2ppCore(model_path, options=options)
             started = time.perf_counter()
             speaker_embedding = (
                 core.embed_references(args.reference_audio, weights=args.reference_weights)
@@ -201,7 +235,7 @@ def main(argv=None) -> int:
             return 0
 
         synth = CLISynthesizer(
-            model_path, dictionary_path=args.dictionary,
+            model_path, core=core, dictionary_path=args.dictionary,
             allow_unverified_language_model=args.allow_unverified_language_model,
         )
         kwargs = dict(
@@ -215,7 +249,7 @@ def main(argv=None) -> int:
         elapsed = time.perf_counter() - started
         report_output(args.output, waveform.size, synth.core.config.sample_rate, elapsed, model=model_label)
         return 0
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
 
 

@@ -6,7 +6,7 @@
 |---|---|
 | `models/` | 导出的 ONNX 与配置（`.onnx` / `.npy` 不进 git） |
 | `finetuned/` | 微调模型目录：每个模型一个子目录（ONNX 与配置被 `.gitignore` 忽略，仅 `README.md` 入库）；CLI 与 WebUI 自动识别 |
-| `ttscore/` | 纯推理核心：会话管理、模型注册与校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
+| `ttscore/` | 纯推理核心：会话管理、模型注册与校验、ONNX 完整性（SHA-256）校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、全量写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、请求队列与并行调度（`--workers` / `--resident-models` / `--max-queue`） |
 | `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、并行数 2、队列上限 32，可选第 1/2/3 参数分别覆盖） |
@@ -78,14 +78,31 @@ runtime/python/python.exe bertVITS2pponnx/exporter/export_reference.py
 
 > 父项目中仅训练阶段使用的 `PosteriorEncoder`（`enc_q`）与 `aligner`（MAS）未导出 ONNX；推理只需要上表分片。
 
+#### ONNX 文件哈希校验（`ttscore/integrity.py`）
+
+基础 `models/` 下的 6 个 ONNX 文件在 core 启动时做 SHA-256 校验，期望值内置在 `ttscore/integrity.py`：
+
+| 文件 | 期望 SHA-256 |
+|---|---|
+| `enc_p.onnx` | `b9d5352a64236c2d8ae938fc4f078a793ba685655336aa3cd22e031b0c682994` |
+| `dp.onnx` | `1320d5f67440aea7b7cc5886e0729399be68ca1fc790e3721be732110a464a22` |
+| `flow.onnx` | `1e2e8e6938d9e498da8a6d37a95f6383e9e9ac6e8cfeec59156148acd788ee93` |
+| `dec.onnx` | `e91a8366b5bc9c1c8d6b55ffa0ca9206d5ae0c24d912e645683bfc14af5db6f0` |
+| `bert.onnx` | `58e5d9931c4fa00d228fe007d3e3c7af97b63b99d716d2fcf9921e54cc1d46a8` |
+| `reference_encoder.onnx` | `25f33db322caa39edca3f3bede5ef59e1d7561e08fe382e8281a2fdb649dbe5e` |
+
+- **文件不存在**：拒绝启动。基础 `models/` 中这 6 个 ONNX 全部必需；CLI 以非零退出码打印缺失文件名，WebUI 启动直接失败并打印缺失文件名（微调目录缺失的分片仍按既有规则回退基础 `models/`）。
+- **SHA-256 不一致**：只警告，不拒绝启动、不阻止使用；**没有下载方案，也没有强行启动参数**。CLI 启动时在 stderr 输出红色警告，WebUI 启动终端输出红色警告并在页面顶部显示红色提示条（列出文件名、期望与实际哈希）；`--list-models` 与 `/api/models` 的 `warnings` 也会列出。
+- 微调目录本地的分片由各自 checkpoint 导出，哈希不固定，不按基础哈希判定；回退到基础 `models/` 的共享文件（`bert.onnx`、`reference_encoder.onnx`）按基础哈希校验。
+
 #### 微调模型（`finetuned/`）
 
 每个微调后的模型放一个子目录，例如 `finetuned/my_voice/`：
 
-- **必需文件**：`model_config.json`、`audio_config.json`、`speakers.json`、`speaker_embeddings.npy`、`enc_p.onnx`、`dp.onnx`、`flow.onnx`、`dec.onnx`。
+- **必需文件**：`model_config.json`、`audio_config.json`、`speakers.json`、`speaker_embeddings.npy`、`enc_p.onnx`、`dp.onnx`、`flow.onnx`、`dec.onnx`；基础 `models/` 中还必需 6 个 ONNX 全部存在（含 `bert.onnx`、`reference_encoder.onnx`）。
 - **可共享基础 `models/`**：`bert.onnx`、`bert_config.json`、`bert_tokenizer.json`、`reference_encoder.onnx`。微调不更新 BERT 时无需复制约 873MB 的 `bert.onnx`；微调目录自带同名文件时优先用自带的，缺失时才回退基础模型。
 - **可选元数据 `finetune.json`**：`display_name`（或 `name`）、`description`、`base_model`、`source_checkpoint` 等，完整约定见 [`finetuned/README.md`](finetuned/README.md)。
-- 以 `.` 或 `_` 开头的子文件夹会被忽略；每个目录会被校验必需文件、JSON/`.npy` 可解析性、speaker 表、BERT 资产可解析性及 `bert_channels == BERT hidden_size`，无效目录会在列表中标记 `invalid` 并给出原因，CLI/WebUI 不会选用。
+- 以 `.` 或 `_` 开头的子文件夹会被忽略；每个目录会被校验必需文件、JSON/`.npy` 可解析性、speaker 表、BERT 与参考编码器资产可解析性及 `bert_channels == BERT hidden_size`，无效目录会在列表中标记 `invalid` 并给出原因，CLI/WebUI 不会选用。
 
 ```bash
 # 查看基础模型与所有微调模型（ID、显示名、说话人数、是否支持参考音频、状态、路径）
@@ -135,7 +152,7 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 打开 `http://127.0.0.1:18080`：顶栏为品牌与主题切换（跟随系统 / 浅色 / 深色，选择会记入本机 `localStorage`）；主区域为双栏扁平布局——左栏依次是合成文本（含字数统计、`加入队列` 与 `合成` 按钮，`Ctrl+Enter` 可直接合成）、参考音频克隆列表、结果预览卡片（播放按钮、56px 高细条波形、进度、指标、下载）与「合成任务」卡片（左右两栏：左侧「已完成」结果列表，右侧「合成中」与「排队中」；窄屏折叠为上下排列）；右栏是模型选择（含刷新按钮）、speaker / language、合成参数（带「重置」按钮）与「参数说明」卡片；底部状态栏显示合成状态与当前服务配置（并行数 / 常驻模型数 / 队列上限）。整体配色与父项目 WebUI 一致（靛紫强调色、细描边、8px 圆角，无阴影扁平风格），窄屏自动折叠为单列。
 
 - **模型选择**：右栏顶部下拉框自动列出 `base` 与 `finetuned/` 中校验通过的微调模型（选项显示 `显示名（ID）`），下方提示显示说明与无效目录数量；切换后更新 speaker 可用范围与参考音频提示，下一次合成生效。服务端按 `--resident-models` 常驻模型（默认 2），超出时按上述 LRU 空闲驱逐规则释放旧 ONNX 会话；完成后指标末尾会标注所用模型。
-- **启动检查**：页面加载后随 `/api/health` 读取语言识别模型状态；`lid.176.bin` 缺失或 SHA-256 不匹配时，在页面顶部显示红色提示条（包含文件路径、回退说明与 `--download-language-model` 命令），状态为 `ok` 时隐藏。
+- **启动检查**：页面加载后随 `/api/health` 读取语言识别模型状态与模型 ONNX 完整性；`lid.176.bin` 缺失或 SHA-256 不匹配时，在页面顶部显示红色提示条（包含文件路径、回退说明与 `--download-language-model` 命令），状态为 `ok` 时隐藏；基础 `models/` 的 6 个 ONNX 哈希不匹配时也在页面顶部显示另一条红色提示条（列出文件名、期望/实际哈希，仅警告并继续使用，无下载或强制参数），`ok` 时隐藏。
 - **参数说明**：右栏「合成参数」下方显示「参数说明」卡片，**默认折叠**（点击标题展开/收起），展开后逐项说明四个核心参数的作用与默认值：`noise_scale`（默认 0.6，声学先验采样噪声，影响音色与语调起伏，过大会失真）、`noise_scale_w`（默认 0.8，时长 SDP 采样噪声，影响语速节奏波动）、`length_scale`（默认 1.0，整体语速缩放，大于 1 变慢、小于 1 变快）、`sdp_ratio`（默认 0.5，随机时长分支混合比例 0~1，越大节奏越随机多变）。
 - **全量合成**：`合成` 与 `加入队列` 均走 `POST /api/synthesize`，服务端完成全部分段后一次返回 WAV，页面收到后播放、绘制波形；不再提供流式播放与 SSE 接口。
 - **声线克隆（多段 WAV）**：点击「添加 WAV」可一次多选一段或多段参考音频（每段建议 3~10 秒清晰单人语音，最长 30 秒，**仅支持 WAV**），浏览器解码并重采样为 44.1kHz 单声道后随请求发送 PCM16；每段可填权重（默认 1，提交时按权重总和归一化，服务端按权重混合声纹）。未添加参考音频时使用 `speaker` 编号；点击「清空」或单段「移除」可调整列表。
@@ -217,7 +234,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 **默认处理方案小结**
 
-1. 模型：未给 `--model` / `--model-dir` 时使用 `base`（`models/`）；`--model` 会在 `finetuned/` 中按文件夹名或 `display_name` 解析，无效模型直接报错退出。
+1. 模型：未给 `--model` / `--model-dir` 时使用 `base`（`models/`）；`--model` 会在 `finetuned/` 中按文件夹名或 `display_name` 解析，无效模型直接报错退出；基础 `models/` 的 6 个 ONNX 缺失时拒绝启动，SHA-256 不匹配时仅在 stderr 输出红色警告并继续合成（无下载方案、无强制参数）。
 2. 声线：未给 `--reference-audio` 时使用 `--speaker` 指定的 speaker 声纹；给了参考音频时按权重混合各段声纹并覆盖 speaker；`--reference-weights` 省略视为等权。
 3. 文本与输出：文本按 `--language` 送入前端，按 `--max-chars` 硬上限切分（句末/逗号处插对应停顿）；逐段合成完成后拼接并一次性写入 `-o` 指定文件（默认 `workspace/output.wav`）；`--features` 模式不使用切分、停顿与语言选项。
 4. 随机性：默认固定 `--seed 20261225`，同一输入、模型和参数输出逐样本可复现。
@@ -229,7 +246,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 单页 WebUI |
-| `GET /api/health` | 可带 `?model=<ID>` 查询指定模型（不加载 ONNX）；返回 `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "workers", "resident_models", "max_queue", "loaded_models", "language_model": {"path", "status": "ok" | "missing" | "mismatch"}}`；未知或无效模型返回 400 |
+| `GET /api/health` | 可带 `?model=<ID>` 查询指定模型（不加载 ONNX）；返回 `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "workers", "resident_models", "max_queue", "loaded_models", "language_model": {"path", "status": "ok" | "missing" | "mismatch"}, "model_integrity": {"dir", "status": "ok" | "missing" | "mismatch", "missing": [...], "mismatches": [{"file", "path", "expected", "actual"}]}}`；未知或无效模型返回 400 |
 | `GET /api/models` | `{"dir", "base_dir", "default", "active", "models": [...]}`：列出基础模型与 `finetuned/` 下所有子目录。每项含 `id`、`display_name`、`description`、`path`、`builtin`、`valid`、`missing`、`errors`、`warnings`、`sample_rate`、`speaker_count`、`speakers`（ID→名称）、`reference_audio_supported`、`metadata`、`reference_notice`；`active` 为最近一次调度的模型（未处理过请求则为 `default`） |
 | `GET /api/references` | `{"dir", "files": [{"name", "size"}]}`：列出 `references/` 目录下可用的参考音频（仅 `.wav`） |
 | `GET /api/reference?name=<文件名>` | 返回 `references/` 中对应 `.wav` 的原始字节；仅接受裸文件名，非 `.wav`、路径穿越或不存在返回 404 |
@@ -322,6 +339,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 - **仅保留全量合成（移除流式）**：页面已无合成方式下拉框与 SSE/流式播放代码；`合成` 与 `加入队列` 均只请求 `/api/synthesize`，3 个队列任务实际只产生 3 次 `/api/synthesize`；`POST /api/stream` 返回 404；`ttswebui` 不再包含 `iter_chunks`。CLI 的 `--stream` 与 `StreamingWavWriter` 一并移除，`ttscli` 只保留全量合成写入 WAV（`--stream` 参数不再识别，argparse 报错退出码 2）。
 - **WebUI 启动检查爆红**：隐藏 `lid.176.bin` 后启动 `ttswebui/server.py`，stderr 输出 `[WebUI] 语言识别模型缺失…`（终端下红色 ANSI）；无头 Edge 1600×900 加载页面顶部 `#language-warning` 显示红色错误条（含路径与 `--download-language-model`），`/api/health` 的 `language_model.status` 为 `missing`；替换为内容不符文件后状态变为 `mismatch`，页面提示改为「SHA-256 校验失败」，终端启动警告同步；恢复真实模型后状态为 `ok`、提示条隐藏；浅/深色截图核对红色提示条样式；`node --check`、`compileall` 通过。
 - **语言识别模型改为显式下载与校验（保留警告回退）**：移除后台自动下载；`language=auto` 时文件缺失输出 `RuntimeWarning`（含 `falling back`、`--download-language-model`）并回退 `fast_langdetect` 随包轻量版 `lid.176.ftz`，CLI 退出码 0 且正常产出 WAV、不产生 `.part` 文件；文件 SHA-256 不匹配同样警告（含 `SHA-256 mismatch` 与下载参数）并回退轻量版；加 `--allow-unverified-language-model` 时仅输出警告并返回原文件路径。显式 `--language chinese` 不受影响；`--download-language-model` 在文件已校验通过时直接提示并退出 0，下载函数用本地 `file://` 源验证了成功写入、错误哈希报错且不留下 `.part` / 目标文件；恢复真实模型后 `model_status() == ok`。
+- **ONNX 文件哈希校验**：`verify_base_onnx()` 对 6 个基础分片校验通过（约 0.8s，进程内按路径+mtime+size 缓存）；移动 `reference_encoder.onnx` 后 core 抛出 `FileNotFoundError`，CLI 退出码 1 且 stderr 列出 `reference_encoder.onnx` 缺失，WebUI 退出码 1 且 `Cannot start WebUI: Missing base ONNX shard(s)...` 拒绝启动、不监听端口；给该文件追加 1 字节后 `model_integrity.status == mismatch`，`inspect_model` 的 `valid` 仍为 `true` 并在 `warnings` 中给出哈希不符，CLI 合成退出码 0 并在 stderr 输出 `[CLI] Model ONNX SHA-256 mismatch (warning only, continuing)` 且不含 download / force 字样、正常产出 WAV；WebUI 启动终端输出 `[WebUI] 模型 ONNX 文件 SHA-256 校验失败（仅警告，继续使用）`（无下载提示），`/api/health` 返回 `mismatch` 与 `file/path/expected/actual`，无头 Edge 1600×900 页面顶部 `#model-integrity-warning` 显示红色提示条（含文件名、期望/实际哈希与「仅警告，服务继续使用这些文件」），`/api/models` 的 base `warnings` 同步列出；恢复原文件后 `status == ok`、页面提示隐藏。
 - **波形重绘与任务区左右分栏**：修复结果卡片初始隐藏时波形画布按 0 尺寸初始化为 1×1、之后只点已完成行时被拉伸模糊的问题（`WaveformView.ensureSize()` 在每次绘制/尺寸变化时按可见 CSS 尺寸与 DPR 重建画布）；画布高度由 96px 调为 56px，峰值桶由 10ms 加密到 2ms，竖条改为 2px 宽 + 2px 间隔并保留圆角/高亮进度/游标。任务卡片改名「合成任务」，左栏「已完成」、右栏上「合成中」下「排队中」（窄屏上下堆叠），按钮改名「加入队列」；无头 Edge 实测仅用队列完成 3 个任务后点击已完成行：画布 742×56、细竖条像素左右半均 >4000、点击中点左半变高亮且时间跳到 00:02.1，浅色主题重绘正常，窄屏堆叠无横向溢出；截图核对深浅色效果。
 
 ## 已知限制

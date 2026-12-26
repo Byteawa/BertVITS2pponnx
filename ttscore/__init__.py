@@ -5,6 +5,14 @@ segment scheduling strategies belong to frontends (CLI, WebUI, server).
 """
 
 from .config import DEFAULT_MODEL_DIR, RuntimeConfig, load_config
+from .integrity import (
+    ONNX_FILES,
+    ONNX_SHA256,
+    OnnxIntegrity,
+    OnnxMismatch,
+    verify_base_onnx,
+    verify_model_onnx,
+)
 from .pipeline import (
     DEFAULT_SEED,
     BertVITS2ppCore,
@@ -39,8 +47,12 @@ __all__ = [
     "GENERATOR_SHARDS",
     "MAX_REFERENCE_SECONDS",
     "MAX_SEGMENT_CHARS",
+    "ONNX_FILES",
+    "ONNX_SHA256",
     "BertVITS2ppCore",
     "ModelInfo",
+    "OnnxIntegrity",
+    "OnnxMismatch",
     "OnnxSessions",
     "RuntimeConfig",
     "SegmentPlan",
@@ -57,4 +69,6 @@ __all__ = [
     "plan_segments",
     "reference_embedding",
     "resolve_model",
+    "verify_base_onnx",
+    "verify_model_onnx",
 ]
