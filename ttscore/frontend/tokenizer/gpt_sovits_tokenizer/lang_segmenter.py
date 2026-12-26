@@ -10,7 +10,7 @@ from operator import attrgetter
 from pathlib import Path
 from threading import Lock
 
-from .language_model import default_model_path
+from .language_model import resolve_model_path
 from .resource_paths import DEFAULT_LANGUAGE_MODEL_PATH
 from .schema import LanguageSegment
 
@@ -34,8 +34,8 @@ _KO_RE = re.compile(f"[{_HANGUL}][{_HANGUL}{_SCRIPT_SUFFIX}]*")
 _PAUSES = ",.!?，。！？"
 
 
-def _resolve_model_path(path: Path) -> Path:
-    return default_model_path() if path == DEFAULT_LANGUAGE_MODEL_PATH else path
+def _resolve_model_path(path: Path, *, allow_unverified: bool = False) -> Path:
+    return resolve_model_path(path, allow_unverified=allow_unverified)
 
 
 @lru_cache(maxsize=2)
@@ -45,14 +45,18 @@ def _offline_detector(path: Path):
     return LangDetector(LangDetectConfig(custom_model_path=str(path), model="full", max_input_length=None))
 
 
-def configure_language_detector(model_path: str | Path = DEFAULT_LANGUAGE_MODEL_PATH) -> Path:
+def configure_language_detector(
+    model_path: str | Path = DEFAULT_LANGUAGE_MODEL_PATH,
+    *,
+    allow_unverified: bool = False,
+) -> Path:
     """Select the process default for legacy LangSegmenter and fast_langdetect callers."""
     from fast_langdetect import infer
 
     global _default_model_path
     path = Path(model_path).expanduser().resolve()
     with _detector_lock:
-        path = _resolve_model_path(path)
+        path = _resolve_model_path(path, allow_unverified=allow_unverified)
         infer._default_detector = _offline_detector(path)
         _default_model_path = path
     return path
@@ -147,8 +151,8 @@ class LangSegmenter:
     }
 
     @staticmethod
-    def set_model_path(model_path: str | Path) -> None:
-        configure_language_detector(model_path)
+    def set_model_path(model_path: str | Path, *, allow_unverified: bool = False) -> None:
+        configure_language_detector(model_path, allow_unverified=allow_unverified)
 
     @classmethod
     @cache
@@ -176,6 +180,7 @@ class LangSegmenter:
         *,
         allowed_languages: tuple[str, ...] = (),
         model_path: Path | None = None,
+        allow_unverified: bool = False,
     ) -> list[LanguageSegment]:
         text = text.strip()
         if not text:
@@ -190,7 +195,7 @@ class LangSegmenter:
         # split-lang calls the process default internally. Keep model selection
         # and splitting atomic, then restore the caller's detector.
         with _detector_lock:
-            detector = _offline_detector(_resolve_model_path(model_path or _default_model_path))
+            detector = _offline_detector(_resolve_model_path(model_path or _default_model_path, allow_unverified=allow_unverified))
             previous = infer._default_detector
             infer._default_detector = detector
             try:

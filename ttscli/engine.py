@@ -21,10 +21,12 @@ class CLISynthesizer:
         *,
         core: BertVITS2ppCore | None = None,
         dictionary_path=None,
+        allow_unverified_language_model: bool = False,
     ) -> None:
         self.core = core if core is not None else BertVITS2ppCore(model_dir or DEFAULT_MODEL_DIR)
         self._frontend: TextFrontend | None = None
         self.dictionary_path = dictionary_path
+        self.allow_unverified_language_model = allow_unverified_language_model
 
     @property
     def frontend(self) -> TextFrontend:
@@ -33,6 +35,7 @@ class CLISynthesizer:
                 self.core.config.model_dir,
                 dictionary_path=self.dictionary_path,
                 sessions=self.core.sessions,
+                allow_unverified_language_model=self.allow_unverified_language_model,
             )
         return self._frontend
 

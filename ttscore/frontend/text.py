@@ -45,6 +45,7 @@ class TextFrontend:
         sessions: OnnxSessions | None = None,
         batch_size: int = 32,
         max_batch_tokens: int = 4096,
+        allow_unverified_language_model: bool = False,
     ) -> None:
         if batch_size < 1 or max_batch_tokens < 1:
             raise ValueError("batch_size and max_batch_tokens must be positive")
@@ -52,7 +53,10 @@ class TextFrontend:
         self.hidden_size = self.bert.hidden_size
         self.batch_size = batch_size
         self.max_batch_tokens = max_batch_tokens
-        self.frontend = GptSovitsTokenizer(fast_mode=True)
+        self.frontend = GptSovitsTokenizer(
+            fast_mode=True,
+            allow_unverified_language_model=allow_unverified_language_model,
+        )
         self.reload_dictionary(dictionary_path)
 
     def reload_dictionary(self, dictionary_path) -> None:

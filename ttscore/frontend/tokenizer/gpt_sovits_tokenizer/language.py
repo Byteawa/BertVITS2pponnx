@@ -4,7 +4,7 @@ from collections.abc import Collection
 from pathlib import Path
 
 from .lang_segmenter import DEFAULT_LANGUAGE_MODEL_PATH, LangSegmenter, configure_language_detector
-from .language_model import local_model_path
+from .language_model import resolve_model_path
 from .schema import LanguageSegment
 
 _AUTO_LANGUAGES = ("zh", "en", "ja", "ko")
@@ -58,6 +58,7 @@ def segment_text(
     *,
     language_model_path: str | Path = DEFAULT_LANGUAGE_MODEL_PATH,
     exclude_languages: Collection[str] = (),
+    allow_unverified_language_model: bool = False,
 ) -> list[LanguageSegment]:
     """Segment mixed text, optionally excluding languages from automatic detection."""
     candidates = ()
@@ -74,6 +75,7 @@ def segment_text(
         default_language,
         allowed_languages=candidates,
         model_path=Path(language_model_path).expanduser().absolute(),
+        allow_unverified=allow_unverified_language_model,
     )
     if cantonese:
         return [LanguageSegment("yue", part.text) if part.language == "zh" else part for part in parts]
@@ -83,11 +85,14 @@ def segment_text(
 class OfflineLanguageDetector:
     """Reuse a local FastText model to segment mixed text."""
 
-    def __init__(self, model_path: str | Path = DEFAULT_LANGUAGE_MODEL_PATH) -> None:
-        path = Path(model_path).expanduser().resolve()
-        self.model_path = local_model_path() if path == DEFAULT_LANGUAGE_MODEL_PATH else path
-        if not self.model_path.is_file():
-            raise FileNotFoundError(f"Offline fast-langdetect model not found: {self.model_path}")
+    def __init__(
+        self,
+        model_path: str | Path = DEFAULT_LANGUAGE_MODEL_PATH,
+        *,
+        allow_unverified: bool = False,
+    ) -> None:
+        self.allow_unverified = allow_unverified
+        self.model_path = resolve_model_path(model_path, allow_unverified=allow_unverified)
 
     def segment(
         self, text: str, default_language: str | None = None, *, exclude_languages: Collection[str] = ()
@@ -97,6 +102,7 @@ class OfflineLanguageDetector:
             default_language,
             language_model_path=self.model_path,
             exclude_languages=exclude_languages,
+            allow_unverified_language_model=self.allow_unverified,
         )
 
 

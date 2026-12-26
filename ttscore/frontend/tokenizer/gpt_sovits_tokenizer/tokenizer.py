@@ -28,10 +28,12 @@ class GptSovitsTokenizer:
         language_model_path: str | Path = DEFAULT_LANGUAGE_MODEL_PATH,
         fast_mode: bool = False,
         pronunciations: Pronunciations | None = None,
+        allow_unverified_language_model: bool = False,
     ) -> None:
         self.language_model_path = Path(language_model_path).expanduser().resolve()
         self.fast_mode = fast_mode
         self.pronunciations = pronunciations
+        self.allow_unverified_language_model = allow_unverified_language_model
 
     @staticmethod
     def available_languages() -> tuple[str, ...]:
@@ -48,6 +50,7 @@ class GptSovitsTokenizer:
             language,
             language_model_path=self.language_model_path,
             exclude_languages=exclude_languages,
+            allow_unverified_language_model=self.allow_unverified_language_model,
         )
 
     def preprocess(

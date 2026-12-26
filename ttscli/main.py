@@ -23,6 +23,11 @@ from ttscore import (
     resolve_model,
 )
 from ttscore.audio import write_wav
+from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
+    DEFAULT_LANGUAGE_MODEL_PATH,
+    download_language_model,
+    model_status,
+)
 from ttscore.pipeline import BertVITS2ppCore
 
 
@@ -35,6 +40,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--exclude-languages", nargs="*", default=(), help="Languages to exclude in auto mode")
     parser.add_argument("--dictionary", help="Optional pronunciation dictionary JSONL")
     parser.add_argument("--list-models", action="store_true", help="List base and fine-tuned models, then exit")
+    parser.add_argument(
+        "--download-language-model",
+        action="store_true",
+        help="Download and SHA-256 verify the full lid.176.bin language model, then exit",
+    )
+    parser.add_argument(
+        "--allow-unverified-language-model",
+        action="store_true",
+        help="Use the language model even when its SHA-256 does not match (warning only)",
+    )
     parser.add_argument(
         "--finetuned-dir", default=str(FINETUNED_DIR),
         help="Folder containing fine-tuned model subfolders (default: finetuned/)",
@@ -92,6 +107,18 @@ def print_models(finetuned_dir: str) -> None:
             print(f"    warning: {warning}")
 
 
+def download_language_model_cli() -> None:
+    """Download the full language ID model on explicit request, verifying SHA-256."""
+    if model_status() == "ok":
+        print(f"Language model already present and verified: {DEFAULT_LANGUAGE_MODEL_PATH}")
+        return
+    try:
+        path = download_language_model()
+    except ValueError as exc:
+        raise SystemExit(f"Error: {exc}") from exc
+    print(f"Downloaded and verified language model: {path}")
+
+
 def resolve_cli_model(args) -> tuple[str, Path]:
     """Map --model-dir / --model to a model label and folder."""
     if args.model_dir is not None:
@@ -136,6 +163,9 @@ def main(argv=None) -> int:
     if args.list_models:
         print_models(args.finetuned_dir)
         return 0
+    if args.download_language_model:
+        download_language_model_cli()
+        return 0
     if args.text is None and args.features is None:
         raise SystemExit("Provide text or --features")
     validate_reference_args(args)
@@ -170,7 +200,10 @@ def main(argv=None) -> int:
             report_output(args.output, waveform.size, core.config.sample_rate, elapsed, model=model_label)
             return 0
 
-        synth = CLISynthesizer(model_path, dictionary_path=args.dictionary)
+        synth = CLISynthesizer(
+            model_path, dictionary_path=args.dictionary,
+            allow_unverified_language_model=args.allow_unverified_language_model,
+        )
         kwargs = dict(
             speaker=args.speaker, language=args.language, exclude_languages=args.exclude_languages,
             options=options, reference_audio=args.reference_audio, reference_weights=args.reference_weights,
