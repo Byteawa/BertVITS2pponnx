@@ -70,7 +70,10 @@ class BertVITS2ppCore:
         options: SynthOptions | None = None,
     ) -> None:
         self.config = load_config(model_dir)
-        self.sessions = sessions if sessions is not None else OnnxSessions(self.config.model_dir)
+        if sessions is not None:
+            self.sessions = sessions
+        else:
+            self.sessions = OnnxSessions(self.config.model_dir, shared_dir=self.config.shared_dir)
         self.speakers = speakers if speakers is not None else SpeakerBank.from_dir(self.config.model_dir)
         self.options = options if options is not None else SynthOptions()
 

@@ -13,9 +13,15 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ttscli.engine import CLISynthesizer
-from ttscore import DEFAULT_SEED, MAX_SEGMENT_CHARS, SynthOptions
+from ttscore import (
+    DEFAULT_SEED,
+    FINETUNED_DIR,
+    MAX_SEGMENT_CHARS,
+    SynthOptions,
+    discover_models,
+    resolve_model,
+)
 from ttscore.audio import StreamingWavWriter, write_wav
-from ttscore.config import DEFAULT_MODEL_DIR
 from ttscore.pipeline import BertVITS2ppCore
 
 
@@ -27,7 +33,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--language", default="chinese", help="Language hint")
     parser.add_argument("--exclude-languages", nargs="*", default=(), help="Languages to exclude in auto mode")
     parser.add_argument("--dictionary", help="Optional pronunciation dictionary JSONL")
-    parser.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR), help="Directory with exported ONNX models")
+    parser.add_argument("--list-models", action="store_true", help="List base and fine-tuned models, then exit")
+    parser.add_argument(
+        "--finetuned-dir", default=str(FINETUNED_DIR),
+        help="Folder containing fine-tuned model subfolders (default: finetuned/)",
+    )
+    model_group = parser.add_mutually_exclusive_group()
+    model_group.add_argument(
+        "--model",
+        help="Registered model: 'base' (default) or a folder name / display name under finetuned/",
+    )
+    model_group.add_argument(
+        "--model-dir", default=None, help="Direct path to an exported model directory (overrides --model)",
+    )
     parser.add_argument("--features", help="Optional .npz with phone_ids and bert_features (skip frontend)")
     parser.add_argument("--reference-audio", help="Reference WAV for voice cloning (PCM 8/16/24/32-bit, up to 30s)")
     parser.add_argument("--stream", action="store_true", help="Write WAV incrementally as segments complete")
@@ -42,22 +60,67 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def report_output(output: str, samples: int, sample_rate: int, elapsed: float, *, streamed: bool = False) -> None:
+def print_models(finetuned_dir: str) -> None:
+    """Print the base model and every fine-tuned model folder with its status."""
+    entries = discover_models(finetuned_dir=finetuned_dir)
+    print(f"Fine-tuned models folder: {Path(finetuned_dir).expanduser().resolve()}")
+    print(f"{'ID':<20} {'NAME':<20} {'SPK':>3} {'REF':<3} {'STATUS':<7} PATH")
+    for info in entries:
+        spk = "-" if info.speaker_count is None else str(info.speaker_count)
+        ref = "yes" if info.reference_audio_supported else "no"
+        status = "ok" if info.valid else "invalid"
+        print(f"{info.id:<20} {info.display_name:<20} {spk:>3} {ref:<3} {status:<7} {info.path}")
+        if info.description:
+            print(f"    description: {info.description}")
+        if info.missing:
+            print(f"    missing: {', '.join(info.missing)}")
+        for error in info.errors:
+            print(f"    error: {error}")
+        for warning in info.warnings:
+            print(f"    warning: {warning}")
+
+
+def resolve_cli_model(args) -> tuple[str, Path]:
+    """Map --model-dir / --model to a model label and folder."""
+    if args.model_dir is not None:
+        return args.model_dir, Path(args.model_dir).expanduser().resolve()
+    info = resolve_model(args.model, finetuned_dir=args.finetuned_dir)
+    return info.id, info.path
+
+
+def report_output(
+    output: str,
+    samples: int,
+    sample_rate: int,
+    elapsed: float,
+    *,
+    streamed: bool = False,
+    model: str | None = None,
+) -> None:
     """Print output summary with real-time factor (RTF = synthesis time / audio duration)."""
     audio_seconds = samples / sample_rate if sample_rate else 0.0
     rtf = elapsed / audio_seconds if audio_seconds > 0 else math.inf
     realtime = audio_seconds / elapsed if elapsed > 0 else 0.0
     suffix = " (streamed)" if streamed else ""
+    model_part = f", model {model}" if model else ""
     print(
         f"Wrote {output}: {samples} samples ({audio_seconds:.2f}s audio) in {elapsed:.2f}s, "
-        f"RTF {rtf:.2f} ({realtime:.2f}x realtime){suffix}"
+        f"RTF {rtf:.2f} ({realtime:.2f}x realtime){model_part}{suffix}"
     )
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.list_models:
+        print_models(args.finetuned_dir)
+        return 0
     if args.text is None and args.features is None:
         raise SystemExit("Provide text or --features")
+    try:
+        model_label, model_path = resolve_cli_model(args)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
     options = SynthOptions(
         noise_scale=args.noise_scale,
         noise_scale_w=args.noise_scale_w,
@@ -66,7 +129,7 @@ def main(argv=None) -> int:
         seed=args.seed,
     )
     if args.features is not None:
-        core = BertVITS2ppCore(args.model_dir, options=options)
+        core = BertVITS2ppCore(model_path, options=options)
         started = time.perf_counter()
         speaker_embedding = core.embed_reference(args.reference_audio) if args.reference_audio else None
         with np.load(args.features) as bundle:
@@ -76,10 +139,10 @@ def main(argv=None) -> int:
             )
         write_wav(args.output, waveform, core.config.sample_rate)
         elapsed = time.perf_counter() - started
-        report_output(args.output, waveform.size, core.config.sample_rate, elapsed)
+        report_output(args.output, waveform.size, core.config.sample_rate, elapsed, model=model_label)
         return 0
 
-    synth = CLISynthesizer(args.model_dir, dictionary_path=args.dictionary)
+    synth = CLISynthesizer(model_path, dictionary_path=args.dictionary)
     kwargs = dict(
         speaker=args.speaker, language=args.language, exclude_languages=args.exclude_languages,
         options=options, reference_audio=args.reference_audio, max_chars=args.max_chars,
@@ -91,12 +154,15 @@ def main(argv=None) -> int:
             for chunk in synth.iter_chunks(args.text, **kwargs):
                 writer.write(chunk)
         elapsed = time.perf_counter() - started
-        report_output(args.output, writer.samples, synth.core.config.sample_rate, elapsed, streamed=True)
+        report_output(
+            args.output, writer.samples, synth.core.config.sample_rate, elapsed,
+            streamed=True, model=model_label,
+        )
     else:
         waveform = synth.synthesize(args.text, **kwargs)
         write_wav(args.output, waveform, synth.core.config.sample_rate)
         elapsed = time.perf_counter() - started
-        report_output(args.output, waveform.size, synth.core.config.sample_rate, elapsed)
+        report_output(args.output, waveform.size, synth.core.config.sample_rate, elapsed, model=model_label)
     return 0
 
 

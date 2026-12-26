@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from tokenizers import Tokenizer
 
-from ..config import DEFAULT_MODEL_DIR
+from ..config import DEFAULT_MODEL_DIR, find_model_asset
 from ..sessions import OnnxSessions
 
 
@@ -21,19 +21,30 @@ class BertFeatureExtractor:
         *,
         sessions: OnnxSessions | None = None,
         tokenizer_path: str | Path | None = None,
+        shared_dir: str | Path | None = None,
     ) -> None:
         self.model_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else DEFAULT_MODEL_DIR
-        config_path = self.model_dir / "bert_config.json"
-        if not config_path.is_file():
-            raise FileNotFoundError(f"Missing BERT config: {config_path}")
+        self.shared_dir = Path(shared_dir).expanduser().resolve() if shared_dir is not None else DEFAULT_MODEL_DIR
+        config_path = find_model_asset(self.model_dir, "bert_config.json", self.shared_dir)
+        if config_path is None or not config_path.is_file():
+            raise FileNotFoundError(
+                f"Missing BERT config: searched {self.model_dir} and {self.shared_dir}"
+            )
         config = json.loads(config_path.read_text(encoding="utf-8"))
         self.hidden_size = int(config["hidden_size"])
         self.max_position_embeddings = int(config["max_position_embeddings"])
-        self.sessions = sessions if sessions is not None else OnnxSessions(self.model_dir)
+        if sessions is not None:
+            self.sessions = sessions
+        else:
+            self.sessions = OnnxSessions(self.model_dir, shared_dir=self.shared_dir)
 
-        path = Path(tokenizer_path) if tokenizer_path is not None else self.model_dir / "bert_tokenizer.json"
-        if not path.is_file():
-            raise FileNotFoundError(f"Missing BERT tokenizer: {path}")
+        if tokenizer_path is not None:
+            path = Path(tokenizer_path)
+        else:
+            path = find_model_asset(self.model_dir, "bert_tokenizer.json", self.shared_dir)
+        if path is None or not path.is_file():
+            searched = Path(tokenizer_path) if tokenizer_path is not None else self.model_dir
+            raise FileNotFoundError(f"Missing BERT tokenizer: {searched}")
         self.tokenizer = Tokenizer.from_file(str(path))
         self.pad_token_id = self.tokenizer.token_to_id("[PAD]")
         if self.pad_token_id is None:

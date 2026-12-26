@@ -1,6 +1,8 @@
 /python-3.13.10-embed-amd64
 /models/*.onnx
 /models/*.npy
+/finetuned/*
+!/finetuned/README.md
 /ttscore/frontend/tokenizer/gpt_sovits_tokenizer/resources/fast_langdetect/lid.176.bin*
 /workspace/
 /references/*

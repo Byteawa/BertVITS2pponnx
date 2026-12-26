@@ -4,13 +4,26 @@ from __future__ import annotations
 
 import base64
 import binascii
+import gc
+import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from ttscore import DEFAULT_SEED, MAX_SEGMENT_CHARS, BertVITS2ppCore, SynthOptions, plan_segments
+from ttscore import (
+    DEFAULT_SEED,
+    FINETUNED_DIR,
+    MAX_SEGMENT_CHARS,
+    BertVITS2ppCore,
+    ModelInfo,
+    SynthOptions,
+    discover_models,
+    plan_segments,
+    resolve_model,
+)
 from ttscore.config import DEFAULT_MODEL_DIR
 from ttscore.frontend.text import TextFrontend
 
@@ -19,6 +32,10 @@ REFERENCE_AUDIO_SUFFIXES = (".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".o
 
 REFERENCE_AUDIO_NOTICE = "当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。"
 REFERENCE_AUDIO_READY_NOTICE = "已启用参考音频克隆：上传参考音频或从 references 目录选择已有文件即可使用其声线合成；未选择时使用 speaker 编号。"
+
+
+def reference_notice(supported: bool) -> str:
+    return REFERENCE_AUDIO_READY_NOTICE if supported else REFERENCE_AUDIO_NOTICE
 
 
 def list_reference_files(directory: str | Path | None = None) -> list[dict]:
@@ -116,17 +133,19 @@ class WebUISynthesizer:
 
     @property
     def reference_audio_supported(self) -> bool:
-        return self.core.config.shard_path("reference_encoder").is_file()
+        return self.core.sessions.has("reference_encoder")
 
     @property
     def reference_notice(self) -> str:
-        return REFERENCE_AUDIO_READY_NOTICE if self.reference_audio_supported else REFERENCE_AUDIO_NOTICE
+        return reference_notice(self.reference_audio_supported)
 
     def _reference_embedding(self, options: WebUIOptions) -> np.ndarray | None:
         if not options.reference_pcm16:
             return None
         if not self.reference_audio_supported:
-            raise ValueError("Reference audio cloning requires models/reference_encoder.onnx")
+            raise ValueError(
+                "Reference audio cloning requires reference_encoder.onnx in the model folder or base models"
+            )
         try:
             raw = base64.b64decode(options.reference_pcm16, validate=True)
         except (binascii.Error, ValueError) as exc:
@@ -168,3 +187,98 @@ class WebUISynthesizer:
     def synthesize(self, text: str, options: WebUIOptions) -> np.ndarray:
         chunks = list(self.iter_chunks(text, options))
         return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+
+    def close(self) -> None:
+        """Drop the frontend and release ONNX Runtime sessions held by this synthesizer."""
+        self._frontend = None
+        self.core.sessions.close()
+
+
+class WebUIModelManager:
+    """Own the active model and lazily switch between base and fine-tuned models.
+
+    Only one synthesizer (one set of generator sessions) stays in memory so
+    switching models does not multiply memory usage. Requests are serialized
+    by an internal lock because the active sessions may be replaced between
+    them.
+    """
+
+    def __init__(
+        self,
+        *,
+        model_dir: str | Path | None = None,
+        finetuned_dir: str | Path | None = None,
+        default_model: str | None = None,
+    ) -> None:
+        self.base_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else DEFAULT_MODEL_DIR
+        self.finetuned_dir = (
+            Path(finetuned_dir).expanduser().resolve() if finetuned_dir is not None else FINETUNED_DIR
+        )
+        self._guard = threading.RLock()
+        self._synthesizer: WebUISynthesizer | None = None
+        self._active: ModelInfo | None = None
+        initial = resolve_model(default_model, finetuned_dir=self.finetuned_dir, base_dir=self.base_dir)
+        self._default_id = initial.id
+
+    @property
+    def default_id(self) -> str:
+        return self._default_id
+
+    @property
+    def active_id(self) -> str:
+        with self._guard:
+            return self._active.id if self._active is not None else self._default_id
+
+    def _resolve(self, name: str | None = None) -> ModelInfo:
+        target = name if name not in (None, "") else self._default_id
+        return resolve_model(target, finetuned_dir=self.finetuned_dir, base_dir=self.base_dir)
+
+    def list_models(self) -> list[dict]:
+        entries = discover_models(finetuned_dir=self.finetuned_dir, base_dir=self.base_dir)
+        items = []
+        for info in entries:
+            item = info.to_dict()
+            item["reference_notice"] = reference_notice(info.reference_audio_supported)
+            items.append(item)
+        return items
+
+    def health(self, name: str | None = None) -> dict:
+        """Describe a model without loading ONNX sessions."""
+        info = self._resolve(name)
+        valid_ids = [entry.id for entry in discover_models(
+            finetuned_dir=self.finetuned_dir, base_dir=self.base_dir,
+        ) if entry.valid]
+        return {
+            "model": info.id,
+            "display_name": info.display_name,
+            "model_dir": str(info.path),
+            "sample_rate": info.sample_rate,
+            "max_segment_chars": MAX_SEGMENT_CHARS,
+            "reference_audio_supported": info.reference_audio_supported,
+            "reference_dir": str(REFERENCES_DIR),
+            "notice": reference_notice(info.reference_audio_supported),
+            "finetuned_dir": str(self.finetuned_dir),
+            "available_models": valid_ids,
+        }
+
+    @contextmanager
+    def use(self, name: str | None = None) -> Iterator[tuple[str, WebUISynthesizer]]:
+        """Yield the synthesizer for a model, switching and loading it if needed."""
+        with self._guard:
+            info = self._resolve(name)
+            if (
+                self._synthesizer is None
+                or self._active is None
+                or self._active.id != info.id
+                or self._active.path != info.path
+            ):
+                previous = self._synthesizer
+                self._synthesizer = None
+                self._active = None
+                if previous is not None:
+                    previous.close()
+                    del previous
+                    gc.collect()
+                self._synthesizer = WebUISynthesizer(info.path)
+                self._active = info
+            yield self._active.id, self._synthesizer
