@@ -160,30 +160,46 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 `RTF = 合成耗时 ÷ 音频时长`（越小越快），`--stream` 时末尾带 `(streamed)`；使用 `--model-dir` 直接指定路径时 `model` 字段显示该路径。
 
+**必选输入（`text` 与 `--features` 二选一）**
+
+| 参数 | 说明 |
+|---|---|
+| `text`（位置参数） | 待合成文本（不能为空）；正常走文本前端：G2P → 按 `--max-chars` 切分 → 逐段推理。省略时必须提供 `--features` |
+| `--features <file.npz>` | 读取预先算好的 `phone_ids` 与 `bert_features`，跳过文本前端与切分直接推理；与 `text` 同时给出时走此路径（`text` 及 `--language`、`--max-chars`、停顿、`--stream` 等文本相关选项不生效） |
+| 例外 | `--list-models` 不需要输入，打印模型列表后直接退出；三者都未提供时报错 `Provide text or --features` 并以非零退出码结束 |
+
+**可选参数与默认值**
+
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `text`（位置参数） | — | 待合成文本；省略时需给 `--features` |
-| `-o, --output` | `workspace/output.wav` | 输出 WAV 路径 |
-| `--speaker` | `0` | 说话人 ID 或名字（查 `speakers.json` / `speaker_embeddings.npy`） |
+| `-o, --output` | `workspace/output.wav` | 输出 WAV 路径；父目录不存在时自动创建，同名文件直接覆盖 |
+| `--speaker` | `0` | 说话人 ID 或名字（查 `speakers.json` / `speaker_embeddings.npy`）；提供参考音频时由参考声纹覆盖，本项不生效 |
 | `--language` | `chinese` | `chinese` / `english` / `japanese` / `korean` / `auto` |
-| `--exclude-languages` | 空 | `auto` 模式下排除的语言 |
-| `--dictionary` | — | 可选自定义词典 JSONL |
-| `--list-models` | 关 | 打印基础模型与所有微调模型的状态后退出 |
-| `--model` | `base` | 选择已注册模型：`base` 或 `finetuned/` 下的文件夹名 / `display_name` |
-| `--model-dir` | — | 直接指定模型目录（与 `--model` 互斥；都不给时使用基础 `models/`） |
+| `--exclude-languages` | 空 | 仅在 `--language auto` 下生效的排除语言列表（`nargs="*"`，可接多个值） |
+| `--dictionary` | — | 可选自定义词典 JSONL；省略时使用内置词典 |
+| `--list-models` | 关 | 打印基础模型与 `finetuned/` 下所有微调模型的状态（含无效目录及原因）后退出 |
+| `--model` | `base` | 选择已注册模型：`base` 或 `finetuned/` 下的文件夹名 / `display_name`；与 `--model-dir` 互斥 |
+| `--model-dir` | — | 直接指定导出的模型目录（与 `--model` 互斥）；两者都不给时使用基础 `models/` |
 | `--finetuned-dir` | `finetuned/` | 微调模型父目录（每个子目录一个模型） |
-| `--features` | — | `.npz`（含 `phone_ids`、`bert_features`）跳过前端直接推理 |
-| `--reference-audio` | — | 一个或多个参考 WAV 路径（`nargs="+"`，仅 PCM 8/16/24/32-bit WAV，每段最长 30 秒），用于声线克隆 / 多段混合 |
-| `--reference-weights` | 等权 | 与 `--reference-audio` 顺序对应的相对权重（非负有限且总和 >0，自动归一化）；必须同时提供 `--reference-audio` |
-| `--stream` | 关 | 边合成边写 WAV |
+| `--reference-audio` | — | 一个或多个参考 WAV 路径（`nargs="+"`，仅 PCM 8/16/24/32-bit WAV，每段最长 30 秒），用于声线克隆 / 多段混合；省略时按 `--speaker` 的 speaker 声纹合成 |
+| `--reference-weights` | 等权 | 与 `--reference-audio` 顺序一一对应的相对权重（非负有限且总和 >0，自动归一化；未提供时各段等权）；必须同时提供 `--reference-audio`，数量不符或权重非法会报错退出 |
+| `--stream` | 关 | 默认全量合成后一次性写 WAV；开启后每段合成完立即写入 WAV |
 | `--noise-scale` | 0.6 | z_p 采样噪声强度 |
 | `--noise-scale-w` | 0.8 | 时长 SDP 采样噪声强度 |
 | `--length-scale` | 1.0 | 语速（越大越慢） |
 | `--sdp-ratio` | 0.5 | 随机时长分支比例 |
-| `--seed` | `20261225` | 随机种子，默认固定 |
-| `--max-chars` | `75` | 单段强制切分字数上限（1..75） |
-| `--sentence-pause` | `0.2` | 句间停顿（秒） |
-| `--clause-pause` | `0.1` | 分句停顿（秒） |
+| `--seed` | `20261225` | 随机种子，默认固定以保证相同输入可复现；需变化时显式传入整数 |
+| `--max-chars` | `75` | 单段强制切分字数上限，合法范围 `1..75`，超出报错退出 |
+| `--sentence-pause` | `0.2` | 句间停顿秒数（仅插在相邻段之间，最后一段后不追加；须为有限非负数） |
+| `--clause-pause` | `0.1` | 分句停顿秒数（同上；无标点的硬切分处不插停顿） |
+
+**默认处理方案小结**
+
+1. 模型：未给 `--model` / `--model-dir` 时使用 `base`（`models/`）；`--model` 会在 `finetuned/` 中按文件夹名或 `display_name` 解析，无效模型直接报错退出。
+2. 声线：未给 `--reference-audio` 时使用 `--speaker` 指定的 speaker 声纹；给了参考音频时按权重混合各段声纹并覆盖 speaker；`--reference-weights` 省略视为等权。
+3. 文本与输出：文本按 `--language` 送入前端，按 `--max-chars` 硬上限切分（句末/逗号处插对应停顿）；默认全量合成写入 `-o` 指定文件（默认 `workspace/output.wav`），加 `--stream` 则逐段流式写入；`--features` 模式不使用切分、停顿、语言和流式选项。
+4. 随机性：默认固定 `--seed 20261225`，同一输入、模型和参数输出逐样本可复现。
+5. 错误处理：缺少输入、模型无效、权重数量/取值非法、非 WAV 参考音频、`--max-chars` 或停顿越界等都会打印错误信息并以非零退出码结束（argparse 参数形式错误为退出码 2）。
 
 ## HTTP 接口
 
