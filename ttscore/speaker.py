@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -28,8 +29,6 @@ class SpeakerBank:
         path = directory / "speaker_embeddings.npy"
         if not path.is_file():
             raise FileNotFoundError(f"Missing speaker embeddings: {path}")
-        import json
-
         names_path = directory / "speakers.json"
         names = json.loads(names_path.read_text(encoding="utf-8")) if names_path.is_file() else {}
         return cls(np.load(path), names)

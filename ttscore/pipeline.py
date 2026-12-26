@@ -8,12 +8,9 @@ from pathlib import Path
 
 import numpy as np
 
+from .audio import read_wav
 from .config import load_config
-from .reference import (
-    MAX_REFERENCE_SECONDS,
-    blend_reference_embeddings,
-    load_reference_embedding,
-)
+from .reference import blend_reference_embeddings, reference_embedding
 from .sessions import OnnxSessions
 from .speaker import SpeakerBank
 
@@ -89,7 +86,18 @@ class BertVITS2ppCore:
         sample_rate: int | None = None,
     ) -> np.ndarray:
         """Encode a reference WAV/waveform into a [1, 512, 1] speaker embedding."""
-        return load_reference_embedding(self, source, sample_rate=sample_rate)
+        if isinstance(source, np.ndarray):
+            if sample_rate is None:
+                raise ValueError("sample_rate is required when passing a waveform array")
+            waveform, rate = source, int(sample_rate)
+        else:
+            waveform, rate = read_wav(source)
+        return reference_embedding(
+            self.sessions, waveform, rate,
+            audio_config=self.config.audio,
+            target_rate=self.config.sample_rate,
+            channels=self.speakers.channels,
+        )
 
     def embed_references(
         self,

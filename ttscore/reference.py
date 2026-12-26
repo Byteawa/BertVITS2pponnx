@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from pathlib import Path
 
 import numpy as np
 
-from .audio import read_wav, resample
+from .audio import resample
 
 MAX_REFERENCE_SECONDS = 30.0
 
@@ -118,24 +117,3 @@ def reference_embedding(
     if g.size != int(channels):
         raise RuntimeError(f"reference_encoder returned {g.size} values, expected {channels}")
     return g.reshape(1, int(channels), 1)
-
-
-def load_reference_embedding(
-    core,
-    source: str | Path | bytes | np.ndarray,
-    *,
-    sample_rate: int | None = None,
-) -> np.ndarray:
-    """Read a WAV path/bytes (or take float samples + sample_rate) and encode it."""
-    if isinstance(source, np.ndarray):
-        if sample_rate is None:
-            raise ValueError("sample_rate is required when passing a waveform array")
-        waveform, rate = source, int(sample_rate)
-    else:
-        waveform, rate = read_wav(source)
-    return reference_embedding(
-        core.sessions, waveform, rate,
-        audio_config=core.config.audio,
-        target_rate=core.config.sample_rate,
-        channels=core.speakers.channels,
-    )

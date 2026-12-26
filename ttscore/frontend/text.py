@@ -14,8 +14,7 @@ from .tokenizer.gpt_sovits_tokenizer import GptSovitsTokenizer
 from .tokenizer.gpt_sovits_tokenizer.text.chinese import Pronunciations
 from .tokenizer.sequence import format_phone_ids
 
-from .._compat import LANGUAGES, json_rows
-from ..config import DEFAULT_MODEL_DIR
+from .._utils import LANGUAGES, json_rows
 from ..sessions import OnnxSessions
 
 
