@@ -7,7 +7,7 @@
 | `models/` | 导出的 ONNX 与配置（`.onnx` / `.npy` 不进 git） |
 | `finetuned/` | 微调模型目录：每个模型一个子目录（ONNX 与配置被 `.gitignore` 忽略，仅 `README.md` 入库）；CLI 与 WebUI 自动识别 |
 | `ttscore/` | 纯推理核心：会话管理、模型注册与校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
-| `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、流式写 WAV） |
+| `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、全量写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、请求队列与并行调度（`--workers` / `--resident-models` / `--max-queue`） |
 | `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、并行数 2、队列上限 32，可选第 1/2/3 参数分别覆盖） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
@@ -148,8 +148,6 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 ```bash
 # 全量合成
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语音合成。" -o workspace/out.wav
-# 流式：每段合成完立即写入 WAV
-python-3.13.10-embed-amd64/python.exe ttscli/main.py "很长的文本…" --stream -o workspace/out.wav
 # 参考音频克隆（单段 PCM WAV，最长 30 秒）
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语音合成。" \
   --reference-audio references/Colombia.wav -o workspace/clone.wav
@@ -168,14 +166,14 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好" --model my_voice -
 Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x realtime), model base
 ```
 
-`RTF = 合成耗时 ÷ 音频时长`（越小越快），`--stream` 时末尾带 `(streamed)`；使用 `--model-dir` 直接指定路径时 `model` 字段显示该路径。
+`RTF = 合成耗时 ÷ 音频时长`（越小越快）；使用 `--model-dir` 直接指定路径时 `model` 字段显示该路径。
 
 **必选输入（`text` 与 `--features` 二选一）**
 
 | 参数 | 说明 |
 |---|---|
 | `text`（位置参数） | 待合成文本（不能为空）；正常走文本前端：G2P → 按 `--max-chars` 切分 → 逐段推理。省略时必须提供 `--features` |
-| `--features <file.npz>` | 读取预先算好的 `phone_ids` 与 `bert_features`，跳过文本前端与切分直接推理；与 `text` 同时给出时走此路径（`text` 及 `--language`、`--max-chars`、停顿、`--stream` 等文本相关选项不生效） |
+| `--features <file.npz>` | 读取预先算好的 `phone_ids` 与 `bert_features`，跳过文本前端与切分直接推理；与 `text` 同时给出时走此路径（`text` 及 `--language`、`--max-chars`、停顿等文本相关选项不生效） |
 | 例外 | `--list-models` 不需要输入，打印模型列表后直接退出；三者都未提供时报错 `Provide text or --features` 并以非零退出码结束 |
 
 **可选参数与默认值**
@@ -193,7 +191,6 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | `--finetuned-dir` | `finetuned/` | 微调模型父目录（每个子目录一个模型） |
 | `--reference-audio` | — | 一个或多个参考 WAV 路径（`nargs="+"`，仅 PCM 8/16/24/32-bit WAV，每段最长 30 秒），用于声线克隆 / 多段混合；省略时按 `--speaker` 的 speaker 声纹合成 |
 | `--reference-weights` | 等权 | 与 `--reference-audio` 顺序一一对应的相对权重（非负有限且总和 >0，自动归一化；未提供时各段等权）；必须同时提供 `--reference-audio`，数量不符或权重非法会报错退出 |
-| `--stream` | 关 | 默认全量合成后一次性写 WAV；开启后每段合成完立即写入 WAV |
 | `--noise-scale` | 0.6 | z_p 采样噪声强度 |
 | `--noise-scale-w` | 0.8 | 时长 SDP 采样噪声强度 |
 | `--length-scale` | 1.0 | 语速（越大越慢） |
@@ -207,7 +204,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 1. 模型：未给 `--model` / `--model-dir` 时使用 `base`（`models/`）；`--model` 会在 `finetuned/` 中按文件夹名或 `display_name` 解析，无效模型直接报错退出。
 2. 声线：未给 `--reference-audio` 时使用 `--speaker` 指定的 speaker 声纹；给了参考音频时按权重混合各段声纹并覆盖 speaker；`--reference-weights` 省略视为等权。
-3. 文本与输出：文本按 `--language` 送入前端，按 `--max-chars` 硬上限切分（句末/逗号处插对应停顿）；默认全量合成写入 `-o` 指定文件（默认 `workspace/output.wav`），加 `--stream` 则逐段流式写入；`--features` 模式不使用切分、停顿、语言和流式选项。
+3. 文本与输出：文本按 `--language` 送入前端，按 `--max-chars` 硬上限切分（句末/逗号处插对应停顿）；逐段合成完成后拼接并一次性写入 `-o` 指定文件（默认 `workspace/output.wav`）；`--features` 模式不使用切分、停顿与语言选项。
 4. 随机性：默认固定 `--seed 20261225`，同一输入、模型和参数输出逐样本可复现。
 5. 错误处理：缺少输入、模型无效、权重数量/取值非法、非 WAV 参考音频、`--max-chars` 或停顿越界等都会打印错误信息并以非零退出码结束（argparse 参数形式错误为退出码 2）。
 
@@ -290,13 +287,13 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | `export_reference.py` | 参考音频编码器导出 + 与 PyTorch 对齐 | `reference_encoder.onnx`（2.46 MB）；T=64/130 时 `g` 误差 ≤ `3e-7` |
 | `verify_reference.py` | NumPy 参考音频谱 + 声纹 vs 旧 `SpecExtractor` / `SpeakerEncoder` | 谱 `max_abs_err ≈ 3e-3`（log 域），声纹 `max_abs_err ≈ 5.4e-7`，cosine=1.0 |
 
-新环境侧另做过：CLI 全量 vs `--stream`、WebUI vs CLI 的 PCM 逐样本一致；接入参考音频后仍逐样本一致且固定种子可复现；无头浏览器交互验证覆盖波形绘制、暂停/恢复、波形与进度条跳转、播放结束与重播、参考音频上传/解码/清除；`compileall` 通过且运行时无 `import torch`。
+新环境侧另做过：WebUI 与 CLI 输出的 PCM 逐样本一致；接入参考音频后仍逐样本一致且固定种子可复现；无头浏览器交互验证覆盖波形绘制、暂停/恢复、波形与进度条跳转、播放结束与重播、参考音频上传/解码/清除；`compileall` 通过且运行时无 `import torch`。
 
-微调模型注册与切换另做过（用与基础权重相同的模拟微调目录：不含 `bert*` 与 `reference_encoder.onnx`，并另放一个缺文件的无效目录）：`--list-models` 正确列出并标记无效目录；CLI `base` / `--model smoke_voice` / 显示名 / `--stream` / `--features` / `--model-dir` 输出逐字节一致；回退基础 `reference_encoder.onnx` 后带参考音频同样逐字节一致；`/api/models` 元数据与校验正确；WebUI `/api/synthesize` 在 `base` 与微调模型间来回切换输出逐字节一致，`X-Model-Id` 正确；未知/无效模型返回 400；无头浏览器验证下拉框选项、模型说明、speaker 提示、参考音频提示、请求 `model` 字段与指标中的模型标签；模型切换时旧 ONNX 会话被释放、同模型复用。
+微调模型注册与切换另做过（用与基础权重相同的模拟微调目录：不含 `bert*` 与 `reference_encoder.onnx`，并另放一个缺文件的无效目录）：`--list-models` 正确列出并标记无效目录；CLI `base` / `--model smoke_voice` / 显示名 / `--features` / `--model-dir` 输出逐字节一致；回退基础 `reference_encoder.onnx` 后带参考音频同样逐字节一致；`/api/models` 元数据与校验正确；WebUI `/api/synthesize` 在 `base` 与微调模型间来回切换输出逐字节一致，`X-Model-Id` 正确；未知/无效模型返回 400；无头浏览器验证下拉框选项、模型说明、speaker 提示、参考音频提示、请求 `model` 字段与指标中的模型标签；模型切换时旧 ONNX 会话被释放、同模型复用。
 
 多段参考音频与并行队列另做过（内嵌环境）：
 
-- **CLI**：单段参考输出 == 同文件双段等权（`1 1`）== 权重 `1 0`；第二段单段输出 == 权重 `0 1`；`7 3` 混合输出与两段单段均不同；`--stream` 与全量输出逐字节一致；权重数量不匹配、缺 `--reference-audio`、负数/全零权重、非 WAV 输入均以非零退出码并给出明确错误信息（`Unsupported or invalid WAV file: ...`）。
+- **CLI**：单段参考输出 == 同文件双段等权（`1 1`）== 权重 `1 0`；第二段单段输出 == 权重 `0 1`；`7 3` 混合输出与两段单段均不同；权重数量不匹配、缺 `--reference-audio`、负数/全零权重、非 WAV 输入均以非零退出码并给出明确错误信息（`Unsupported or invalid WAV file: ...`）。
 - **WebUI / HTTP**：`reference_clips` 单段、双段同文件等权、权重 `1 0` / `0 1` 与对应单段输出逐字节一致；旧单段字段 `reference_pcm16` 与 `reference_clips` 单段等价；`7 3` 混合声纹与手算 `0.7*e_a + 0.3*e_b` 最大误差 `0.0`；负权重/全零权重/非法 base64/缺 `pcm16` 返回 400；超过 30 秒的参考段被拒绝；`/api/references` 与 `/api/reference` 只接受 `.wav`（临时 `.mp3` 不列出且 404，`../README.md` 等 404）。
 - **队列与并发**（假合成器单测 + 真实 HTTP）：`--workers 2` 同模型两请求可同时在途；`--workers 1 --max-queue 1` 时第 3 个并发请求返回 429（JSON 错误体验证）；`--resident-models 1` 下按待处理数优先的实测顺序为 `A1 → B1 → B2 → A2`，模型加载顺序 `A → B → A`；`--resident-models 2` 允许两个不同模型请求同时运行；`--workers 0/9`、`--resident-models 0/9`、`--max-queue 0/256` 均以退出码 1 拒绝启动（`--workers abc` argparse 退出码 2）；`start_webui.bat` 默认传 `--workers 2 --max-queue 32`。
 - **无头 Edge + CDP（WebUI）**：文件选择框 `multiple` 且 `accept=".wav,audio/wav"`；references 下拉框只列 `.wav`；逐个添加两段 WAV 后列表显示名称/时长/权重输入并提示总时长；权重 `7 3` 时请求体 `reference_clips` 为两段 44.1k PCM16 base64（`legacyFields=false`）；全零权重在页面提示且不发起合成；`7 3` 合成成功并显示 RTF 与模型标签；单段「移除」与「清空」后请求不再携带参考字段；`node --check` 通过。
@@ -304,9 +301,9 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 页面任务队列另做过（内嵌环境 + 真实服务）：
 
-- **逐段前端**：CLI 多段文本（`--max-chars 10`）全量输出与 `--stream` 输出（以及内部逐段前端改动前基线）三者 md5 一致。
+- **逐段前端**：CLI 多段文本（`--max-chars 10`）全量输出与内部逐段前端改动前基线、以及移除流式前的全量输出 md5 一致。
 - **无头 Edge + CDP（队列交互）**：初始三个列表均为空态且提示显示并行上限 2；点击 `合成` 后按钮禁用为「合成中…」而 `加入队列` 仍可点击；合成中连续添加两个任务后为「合成中 2（前台 + 1 个后台）/ 排队中 1」；点击排队行 `取消` 后该任务不再出现且未进入已完成列表；第一批完成后「已完成 2」，指标含模型与 RTF，下载名为 `synthesis_1.wav`；继续添加 3 个后台任务得到「合成中 2 / 排队中 1」，全部完成后进入「已完成」；点击已完成行后上方预览显示波形（画布有实际绘制像素）、指标与播放按钮，切换行后指标/时间刷新，点击播放后时间从 `00:00.0` 前进到 `00:00.3` 且按钮变「暂停」，再点暂停恢复；每行有 `下载`（blob URL、`synthesis_<id>.wav`）与 `删除`；删除非选中行不影响当前预览；删除当前选中行会自动切换到下一个已完成任务；删光后预览隐藏并回到空态；空文本点击 `加入队列` 显示红色错误提示且不入队；`node --check` 与 `compileall` 通过；浅/深色截图核对三列表布局与波形预览。
-- **仅保留全量合成（移除流式）**：页面已无合成方式下拉框与 SSE/流式播放代码；`合成` 与 `加入队列` 均只请求 `/api/synthesize`，3 个队列任务实际只产生 3 次 `/api/synthesize`；`POST /api/stream` 返回 404；`ttswebui` 不再包含 `iter_chunks`，CLI `--stream` 仍保留并输出逐字节一致。
+- **仅保留全量合成（移除流式）**：页面已无合成方式下拉框与 SSE/流式播放代码；`合成` 与 `加入队列` 均只请求 `/api/synthesize`，3 个队列任务实际只产生 3 次 `/api/synthesize`；`POST /api/stream` 返回 404；`ttswebui` 不再包含 `iter_chunks`。CLI 的 `--stream` 与 `StreamingWavWriter` 一并移除，`ttscli` 只保留全量合成写入 WAV（`--stream` 参数不再识别，argparse 报错退出码 2）。
 - **波形重绘与任务区左右分栏**：修复结果卡片初始隐藏时波形画布按 0 尺寸初始化为 1×1、之后只点已完成行时被拉伸模糊的问题（`WaveformView.ensureSize()` 在每次绘制/尺寸变化时按可见 CSS 尺寸与 DPR 重建画布）；画布高度由 96px 调为 56px，峰值桶由 10ms 加密到 2ms，竖条改为 2px 宽 + 2px 间隔并保留圆角/高亮进度/游标。任务卡片改名「合成任务」，左栏「已完成」、右栏上「合成中」下「排队中」（窄屏上下堆叠），按钮改名「加入队列」；无头 Edge 实测仅用队列完成 3 个任务后点击已完成行：画布 742×56、细竖条像素左右半均 >4000、点击中点左半变高亮且时间跳到 00:02.1，浅色主题重绘正常，窄屏堆叠无横向溢出；截图核对深浅色效果。
 
 ## 已知限制

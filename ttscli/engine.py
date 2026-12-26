@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +13,7 @@ from ttscore.frontend.text import TextFrontend
 
 
 class CLISynthesizer:
-    """Hold CLI-specific streaming/full synthesis strategy on top of pure core."""
+    """Hold CLI-specific segmentation and synthesis strategy on top of pure core."""
 
     def __init__(
         self,
@@ -36,7 +36,7 @@ class CLISynthesizer:
             )
         return self._frontend
 
-    def iter_chunks(
+    def synthesize(
         self,
         text: str,
         *,
@@ -49,8 +49,8 @@ class CLISynthesizer:
         max_chars: int = 75,
         sentence_pause: float = 0.2,
         clause_pause: float = 0.1,
-    ) -> Iterator[np.ndarray]:
-        """Yield float32 waveform chunks (speech + pause silence) in order."""
+    ) -> np.ndarray:
+        """Return the full float32 waveform (speech segments plus pauses)."""
         opts = options if options is not None else self.core.options
         if reference_weights is not None and reference_audio is None:
             raise ValueError("reference_weights requires reference_audio")
@@ -65,8 +65,8 @@ class CLISynthesizer:
             sentence_pause=sentence_pause, clause_pause=clause_pause,
         )
         rng = np.random.default_rng(opts.seed)
-        # Encode each segment just before synthesizing it so --stream writes the
-        # first segment without waiting for the whole text's G2P/BERT pass.
+        chunks: list[np.ndarray] = []
+        # Encode each segment just before synthesizing it to keep memory flat.
         for plan in plans:
             row = self.frontend.encode_batch(
                 [plan.text], [language], exclude_languages=exclude_languages,
@@ -74,13 +74,10 @@ class CLISynthesizer:
             phones = np.asarray(row["phone_ids"], dtype=np.int64)
             counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
             bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)
-            yield self.core.synthesize_from_features(
+            chunks.append(self.core.synthesize_from_features(
                 phones, bert, speaker=speaker, speaker_embedding=speaker_embedding,
                 options=opts, rng=rng,
-            )
+            ))
             if plan.pause_samples:
-                yield np.zeros(plan.pause_samples, dtype=np.float32)
-
-    def synthesize(self, text: str, **kwargs) -> np.ndarray:
-        chunks = list(self.iter_chunks(text, **kwargs))
+                chunks.append(np.zeros(plan.pause_samples, dtype=np.float32))
         return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)

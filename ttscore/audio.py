@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import struct
 import wave
 from io import BytesIO
 from pathlib import Path
@@ -74,45 +73,3 @@ def resample(waveform: np.ndarray, rate: int, target_rate: int) -> np.ndarray:
     positions = np.arange(out_len, dtype=np.float64) / ratio
     return np.interp(positions, np.arange(samples.size, dtype=np.float64), samples).astype(np.float32)
 
-
-class StreamingWavWriter:
-    """Write a mono 16-bit PCM WAV incrementally when the total length is unknown."""
-
-    _PLACEHOLDER = 0xFFFFFFFF
-
-    def __init__(self, path: str | Path, sample_rate: int) -> None:
-        destination = Path(path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        self.sample_rate = int(sample_rate)
-        self.samples = 0
-        self._file = destination.open("wb")
-        header = (
-            b"RIFF" + struct.pack("<I", self._PLACEHOLDER) + b"WAVE"
-            + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, self.sample_rate, self.sample_rate * 2, 2, 16)
-            + b"data" + struct.pack("<I", self._PLACEHOLDER)
-        )
-        self._file.write(header)
-
-    def write(self, waveform: np.ndarray) -> None:
-        data = np.asarray(waveform, dtype=np.float32).reshape(-1)
-        pcm = np.rint(np.clip(data, -1.0, 1.0) * 32767.0).astype("<i2")
-        self._file.write(pcm.tobytes())
-        self.samples += pcm.size
-
-    def close(self) -> None:
-        if self._file.closed:
-            return
-        data_size = self.samples * 2
-        if data_size >= self._PLACEHOLDER:
-            raise ValueError("Streamed WAV exceeded 4 GB")
-        self._file.seek(4)
-        self._file.write(struct.pack("<I", 36 + data_size))
-        self._file.seek(40)
-        self._file.write(struct.pack("<I", data_size))
-        self._file.close()
-
-    def __enter__(self) -> StreamingWavWriter:
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()

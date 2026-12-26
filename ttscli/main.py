@@ -22,7 +22,7 @@ from ttscore import (
     normalize_reference_weights,
     resolve_model,
 )
-from ttscore.audio import StreamingWavWriter, write_wav
+from ttscore.audio import write_wav
 from ttscore.pipeline import BertVITS2ppCore
 
 
@@ -61,7 +61,6 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="WEIGHT",
         help="Relative weight per reference clip, in input order (default: equal weights)",
     )
-    parser.add_argument("--stream", action="store_true", help="Write WAV incrementally as segments complete")
     parser.add_argument("--noise-scale", type=float, default=0.6)
     parser.add_argument("--noise-scale-w", type=float, default=0.8)
     parser.add_argument("--length-scale", type=float, default=1.0)
@@ -107,18 +106,16 @@ def report_output(
     sample_rate: int,
     elapsed: float,
     *,
-    streamed: bool = False,
     model: str | None = None,
 ) -> None:
     """Print output summary with real-time factor (RTF = synthesis time / audio duration)."""
     audio_seconds = samples / sample_rate if sample_rate else 0.0
     rtf = elapsed / audio_seconds if audio_seconds > 0 else math.inf
     realtime = audio_seconds / elapsed if elapsed > 0 else 0.0
-    suffix = " (streamed)" if streamed else ""
     model_part = f", model {model}" if model else ""
     print(
         f"Wrote {output}: {samples} samples ({audio_seconds:.2f}s audio) in {elapsed:.2f}s, "
-        f"RTF {rtf:.2f} ({realtime:.2f}x realtime){model_part}{suffix}"
+        f"RTF {rtf:.2f} ({realtime:.2f}x realtime){model_part}"
     )
 
 
@@ -180,20 +177,10 @@ def main(argv=None) -> int:
             max_chars=args.max_chars, sentence_pause=args.sentence_pause, clause_pause=args.clause_pause,
         )
         started = time.perf_counter()
-        if args.stream:
-            with StreamingWavWriter(args.output, synth.core.config.sample_rate) as writer:
-                for chunk in synth.iter_chunks(args.text, **kwargs):
-                    writer.write(chunk)
-            elapsed = time.perf_counter() - started
-            report_output(
-                args.output, writer.samples, synth.core.config.sample_rate, elapsed,
-                streamed=True, model=model_label,
-            )
-        else:
-            waveform = synth.synthesize(args.text, **kwargs)
-            write_wav(args.output, waveform, synth.core.config.sample_rate)
-            elapsed = time.perf_counter() - started
-            report_output(args.output, waveform.size, synth.core.config.sample_rate, elapsed, model=model_label)
+        waveform = synth.synthesize(args.text, **kwargs)
+        write_wav(args.output, waveform, synth.core.config.sample_rate)
+        elapsed = time.perf_counter() - started
+        report_output(args.output, waveform.size, synth.core.config.sample_rate, elapsed, model=model_label)
         return 0
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
