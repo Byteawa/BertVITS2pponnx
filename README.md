@@ -35,6 +35,8 @@ python-3.13.10-embed-amd64/python.exe -m pip install -r requirements.txt
 3. **SHA-256 不一致**：输出警告（同样提示下载参数），默认不使用该文件并回退到轻量版 `lid.176.ftz`；如确认文件可信，可显式传入 CLI 参数 `--allow-unverified-language-model` 强制使用原文件（此时仅输出 `RuntimeWarning` 警告后继续）。
 4. `chinese` / `english` / `japanese` / `korean` 等显式语言模式不需要该模型，也不会回退或告警。
 
+WebUI 服务启动时也会检查该文件：缺失或 SHA-256 不匹配时在启动终端输出**红色警告**，页面加载后还在顶部显示**红色错误提示条**（含文件路径与 `--download-language-model` 提示），但不会阻止服务启动，`language=auto` 仍按上述规则回退轻量版。
+
 下载只能通过显式命令触发（不会在合成流程中自动发生）：
 
 ```bash
@@ -133,6 +135,7 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 打开 `http://127.0.0.1:18080`：顶栏为品牌与主题切换（跟随系统 / 浅色 / 深色，选择会记入本机 `localStorage`）；主区域为双栏扁平布局——左栏依次是合成文本（含字数统计、`加入队列` 与 `合成` 按钮，`Ctrl+Enter` 可直接合成）、参考音频克隆列表、结果预览卡片（播放按钮、56px 高细条波形、进度、指标、下载）与「合成任务」卡片（左右两栏：左侧「已完成」结果列表，右侧「合成中」与「排队中」；窄屏折叠为上下排列）；右栏是模型选择（含刷新按钮）、speaker / language、合成参数（带「重置」按钮）与「参数说明」卡片；底部状态栏显示合成状态与当前服务配置（并行数 / 常驻模型数 / 队列上限）。整体配色与父项目 WebUI 一致（靛紫强调色、细描边、8px 圆角，无阴影扁平风格），窄屏自动折叠为单列。
 
 - **模型选择**：右栏顶部下拉框自动列出 `base` 与 `finetuned/` 中校验通过的微调模型（选项显示 `显示名（ID）`），下方提示显示说明与无效目录数量；切换后更新 speaker 可用范围与参考音频提示，下一次合成生效。服务端按 `--resident-models` 常驻模型（默认 2），超出时按上述 LRU 空闲驱逐规则释放旧 ONNX 会话；完成后指标末尾会标注所用模型。
+- **启动检查**：页面加载后随 `/api/health` 读取语言识别模型状态；`lid.176.bin` 缺失或 SHA-256 不匹配时，在页面顶部显示红色提示条（包含文件路径、回退说明与 `--download-language-model` 命令），状态为 `ok` 时隐藏。
 - **参数说明**：右栏「合成参数」下方显示「参数说明」卡片，**默认折叠**（点击标题展开/收起），展开后逐项说明四个核心参数的作用与默认值：`noise_scale`（默认 0.6，声学先验采样噪声，影响音色与语调起伏，过大会失真）、`noise_scale_w`（默认 0.8，时长 SDP 采样噪声，影响语速节奏波动）、`length_scale`（默认 1.0，整体语速缩放，大于 1 变慢、小于 1 变快）、`sdp_ratio`（默认 0.5，随机时长分支混合比例 0~1，越大节奏越随机多变）。
 - **全量合成**：`合成` 与 `加入队列` 均走 `POST /api/synthesize`，服务端完成全部分段后一次返回 WAV，页面收到后播放、绘制波形；不再提供流式播放与 SSE 接口。
 - **声线克隆（多段 WAV）**：点击「添加 WAV」可一次多选一段或多段参考音频（每段建议 3~10 秒清晰单人语音，最长 30 秒，**仅支持 WAV**），浏览器解码并重采样为 44.1kHz 单声道后随请求发送 PCM16；每段可填权重（默认 1，提交时按权重总和归一化，服务端按权重混合声纹）。未添加参考音频时使用 `speaker` 编号；点击「清空」或单段「移除」可调整列表。
@@ -226,7 +229,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 单页 WebUI |
-| `GET /api/health` | 可带 `?model=<ID>` 查询指定模型（不加载 ONNX）；返回 `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "workers", "resident_models", "max_queue", "loaded_models"}`；未知或无效模型返回 400 |
+| `GET /api/health` | 可带 `?model=<ID>` 查询指定模型（不加载 ONNX）；返回 `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "workers", "resident_models", "max_queue", "loaded_models", "language_model": {"path", "status": "ok" | "missing" | "mismatch"}}`；未知或无效模型返回 400 |
 | `GET /api/models` | `{"dir", "base_dir", "default", "active", "models": [...]}`：列出基础模型与 `finetuned/` 下所有子目录。每项含 `id`、`display_name`、`description`、`path`、`builtin`、`valid`、`missing`、`errors`、`warnings`、`sample_rate`、`speaker_count`、`speakers`（ID→名称）、`reference_audio_supported`、`metadata`、`reference_notice`；`active` 为最近一次调度的模型（未处理过请求则为 `default`） |
 | `GET /api/references` | `{"dir", "files": [{"name", "size"}]}`：列出 `references/` 目录下可用的参考音频（仅 `.wav`） |
 | `GET /api/reference?name=<文件名>` | 返回 `references/` 中对应 `.wav` 的原始字节；仅接受裸文件名，非 `.wav`、路径穿越或不存在返回 404 |
@@ -317,6 +320,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 - **逐段前端**：CLI 多段文本（`--max-chars 10`）全量输出与内部逐段前端改动前基线、以及移除流式前的全量输出 md5 一致。
 - **无头 Edge + CDP（队列交互）**：初始三个列表均为空态且提示显示并行上限 2；点击 `合成` 后按钮禁用为「合成中…」而 `加入队列` 仍可点击；合成中连续添加两个任务后为「合成中 2（前台 + 1 个后台）/ 排队中 1」；点击排队行 `取消` 后该任务不再出现且未进入已完成列表；第一批完成后「已完成 2」，指标含模型与 RTF，下载名为 `synthesis_1.wav`；继续添加 3 个后台任务得到「合成中 2 / 排队中 1」，全部完成后进入「已完成」；点击已完成行后上方预览显示波形（画布有实际绘制像素）、指标与播放按钮，切换行后指标/时间刷新，点击播放后时间从 `00:00.0` 前进到 `00:00.3` 且按钮变「暂停」，再点暂停恢复；每行有 `下载`（blob URL、`synthesis_<id>.wav`）与 `删除`；删除非选中行不影响当前预览；删除当前选中行会自动切换到下一个已完成任务；删光后预览隐藏并回到空态；空文本点击 `加入队列` 显示红色错误提示且不入队；`node --check` 与 `compileall` 通过；浅/深色截图核对三列表布局与波形预览。
 - **仅保留全量合成（移除流式）**：页面已无合成方式下拉框与 SSE/流式播放代码；`合成` 与 `加入队列` 均只请求 `/api/synthesize`，3 个队列任务实际只产生 3 次 `/api/synthesize`；`POST /api/stream` 返回 404；`ttswebui` 不再包含 `iter_chunks`。CLI 的 `--stream` 与 `StreamingWavWriter` 一并移除，`ttscli` 只保留全量合成写入 WAV（`--stream` 参数不再识别，argparse 报错退出码 2）。
+- **WebUI 启动检查爆红**：隐藏 `lid.176.bin` 后启动 `ttswebui/server.py`，stderr 输出 `[WebUI] 语言识别模型缺失…`（终端下红色 ANSI）；无头 Edge 1600×900 加载页面顶部 `#language-warning` 显示红色错误条（含路径与 `--download-language-model`），`/api/health` 的 `language_model.status` 为 `missing`；替换为内容不符文件后状态变为 `mismatch`，页面提示改为「SHA-256 校验失败」，终端启动警告同步；恢复真实模型后状态为 `ok`、提示条隐藏；浅/深色截图核对红色提示条样式；`node --check`、`compileall` 通过。
 - **语言识别模型改为显式下载与校验（保留警告回退）**：移除后台自动下载；`language=auto` 时文件缺失输出 `RuntimeWarning`（含 `falling back`、`--download-language-model`）并回退 `fast_langdetect` 随包轻量版 `lid.176.ftz`，CLI 退出码 0 且正常产出 WAV、不产生 `.part` 文件；文件 SHA-256 不匹配同样警告（含 `SHA-256 mismatch` 与下载参数）并回退轻量版；加 `--allow-unverified-language-model` 时仅输出警告并返回原文件路径。显式 `--language chinese` 不受影响；`--download-language-model` 在文件已校验通过时直接提示并退出 0，下载函数用本地 `file://` 源验证了成功写入、错误哈希报错且不留下 `.part` / 目标文件；恢复真实模型后 `model_status() == ok`。
 - **波形重绘与任务区左右分栏**：修复结果卡片初始隐藏时波形画布按 0 尺寸初始化为 1×1、之后只点已完成行时被拉伸模糊的问题（`WaveformView.ensureSize()` 在每次绘制/尺寸变化时按可见 CSS 尺寸与 DPR 重建画布）；画布高度由 96px 调为 56px，峰值桶由 10ms 加密到 2ms，竖条改为 2px 宽 + 2px 间隔并保留圆角/高亮进度/游标。任务卡片改名「合成任务」，左栏「已完成」、右栏上「合成中」下「排队中」（窄屏上下堆叠），按钮改名「加入队列」；无头 Edge 实测仅用队列完成 3 个任务后点击已完成行：画布 742×56、细竖条像素左右半均 >4000、点击中点左半变高亮且时间跳到 00:02.1，浅色主题重绘正常，窄屏堆叠无横向溢出；截图核对深浅色效果。
 

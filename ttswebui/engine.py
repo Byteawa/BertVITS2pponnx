@@ -29,6 +29,10 @@ from ttscore import (
 )
 from ttscore.config import DEFAULT_MODEL_DIR
 from ttscore.frontend.text import TextFrontend
+from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
+    DEFAULT_LANGUAGE_MODEL_PATH,
+    model_status,
+)
 
 REFERENCES_DIR = Path(__file__).resolve().parent.parent / "references"
 REFERENCE_AUDIO_SUFFIXES = (".wav",)
@@ -371,6 +375,10 @@ class WebUIModelManager:
             "resident_models": self.resident_models,
             "max_queue": self.max_queue,
             "loaded_models": loaded,
+            "language_model": {
+                "path": str(DEFAULT_LANGUAGE_MODEL_PATH),
+                "status": model_status(),
+            },
         }
 
     def _fail_waiting_locked(self, key: tuple[str, str], error: Exception) -> None:

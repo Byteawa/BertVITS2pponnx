@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import struct
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +17,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ttscore import FINETUNED_DIR
+from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
+    DEFAULT_LANGUAGE_MODEL_PATH,
+    model_status,
+)
 from ttswebui.engine import (
     DEFAULT_MAX_QUEUE,
     MAX_QUEUE,
@@ -33,6 +38,44 @@ from ttswebui.engine import (
 )
 
 INDEX_PATH = Path(__file__).resolve().parent / "index.html"
+
+
+def language_model_warning() -> str | None:
+    """Return a startup warning when the optional auto-mode language model is unusable."""
+    status = model_status()
+    if status == "ok":
+        return None
+    path = DEFAULT_LANGUAGE_MODEL_PATH
+    if status == "missing":
+        return (
+            f"[WebUI] 语言识别模型缺失：{path}；"
+            "language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。"
+            "运行 `python ttscli/main.py --download-language-model` 下载并校验完整版。"
+        )
+    return (
+        f"[WebUI] 语言识别模型 SHA-256 校验失败：{path}；"
+        "已拒绝使用该文件，language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。"
+        "运行 `python ttscli/main.py --download-language-model` 重新下载。"
+    )
+
+
+def _write_red_stderr(message: str) -> None:
+    """Print a warning in red on a terminal (plain text when stderr is redirected)."""
+    if sys.stderr.isatty():
+        if os.name == "nt":
+            try:
+                import ctypes
+
+                kernel32 = ctypes.windll.kernel32
+                handle = kernel32.GetStdHandle(-12)
+                mode = ctypes.c_uint32()
+                if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                    kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+            except Exception:
+                pass
+        message = f"\x1b[31m{message}\x1b[0m"
+    sys.stderr.write(message + "\n")
+    sys.stderr.flush()
 
 
 class WebUIHandler(BaseHTTPRequestHandler):
@@ -210,6 +253,9 @@ def main(argv=None) -> int:
         ),
     )
     args = parser.parse_args(argv)
+    warning = language_model_warning()
+    if warning is not None:
+        _write_red_stderr(warning)
     try:
         server = create_server(
             args.host, args.port, args.model_dir,
@@ -220,7 +266,8 @@ def main(argv=None) -> int:
         raise SystemExit(f"Cannot start WebUI: {exc}") from exc
     print(
         f"WebUI listening on http://{args.host}:{args.port} "
-        f"(workers={args.workers}, resident_models={args.resident_models}, max_queue={args.max_queue})"
+        f"(workers={args.workers}, resident_models={args.resident_models}, max_queue={args.max_queue})",
+        flush=True,
     )
     try:
         server.serve_forever()

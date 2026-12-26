@@ -306,6 +306,7 @@
 </header>
 
 <main class="page">
+  <div class="notice error" id="language-warning" role="alert" style="display:none; margin:0 0 12px"></div>
   <div class="layout">
     <div class="col-main stack">
       <section class="card">
@@ -1390,6 +1391,22 @@ function applyModel(id) {
   activeModelLabel = label;
 }
 
+function showLanguageModelWarning(info) {
+  const banner = $('language-warning');
+  if (!banner) return;
+  const lm = info && info.language_model;
+  if (lm && (lm.status === 'missing' || lm.status === 'mismatch')) {
+    const path = lm.path || 'lid.176.bin';
+    banner.textContent = lm.status === 'missing'
+      ? `语言识别模型缺失：${path}。language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。请运行 python ttscli/main.py --download-language-model 下载并校验完整版。`
+      : `语言识别模型 SHA-256 校验失败：${path}。已拒绝使用该文件，language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。请运行 python ttscli/main.py --download-language-model 重新下载。`;
+    banner.style.display = 'block';
+  } else {
+    banner.style.display = 'none';
+    banner.textContent = '';
+  }
+}
+
 async function loadModels() {
   const keep = $('model').value;
   try {
@@ -1423,6 +1440,7 @@ fetch('/api/health').then(r => r.json()).then(info => {
   $('health-queue').textContent = String(info.max_queue ?? '-');
   $('health-state').textContent = '服务正常';
   $('health-dot').className = 'dot ok';
+  showLanguageModelWarning(info);
   loadModels();
   pumpQueue();
 }).catch(() => {
