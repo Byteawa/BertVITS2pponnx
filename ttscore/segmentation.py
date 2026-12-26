@@ -1,7 +1,7 @@
 """Pure text segmentation planning shared by frontends (CLI, WebUI, server).
 
 No model inference happens here: frontends own how they schedule synthesis and
-whether they stream chunks or return the full waveform.
+whether they write output incrementally or return the full waveform.
 """
 
 from __future__ import annotations

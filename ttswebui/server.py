@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import mimetypes
 import struct
@@ -120,7 +119,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             self._send_not_found()
 
     def do_POST(self) -> None:
-        if self.path not in ("/api/synthesize", "/api/stream"):
+        if self.path != "/api/synthesize":
             self._send_not_found()
             return
         try:
@@ -129,33 +128,19 @@ class WebUIHandler(BaseHTTPRequestHandler):
             options = WebUIOptions.from_payload(payload)
             requested = payload.get("model")
             with self.manager.use(requested) as (model_id, synthesizer):
-                if self.path == "/api/synthesize":
-                    self._handle_full(synthesizer, model_id, text, options)
-                else:
-                    self._handle_stream(synthesizer, model_id, text, options)
+                self._handle_synthesize(synthesizer, model_id, text, options)
         except QueueFullError as exc:
-            message = str(exc)
-            if self.path == "/api/stream":
-                self._send_json({"type": "error", "message": message}, status=429)
-            else:
-                self._send_json({"error": message}, status=429)
+            self._send_json({"error": str(exc)}, status=429)
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
-            message = str(exc)
-            if self.path == "/api/stream":
-                self._send_json({"type": "error", "message": message}, status=400)
-            else:
-                self._send_json({"error": message}, status=400)
+            self._send_json({"error": str(exc)}, status=400)
         except Exception as exc:
             sys.stderr.write(f"Synthesis error: {type(exc).__name__}: {exc}\n")
             try:
-                if self.path == "/api/stream":
-                    self._send_json({"type": "error", "message": str(exc)}, status=500)
-                else:
-                    self._send_json({"error": str(exc)}, status=500)
+                self._send_json({"error": str(exc)}, status=500)
             except OSError:
                 pass
 
-    def _handle_full(self, synthesizer, model_id: str, text: str, options: WebUIOptions) -> None:
+    def _handle_synthesize(self, synthesizer, model_id: str, text: str, options: WebUIOptions) -> None:
         waveform = synthesizer.synthesize(text, options)
         rate = synthesizer.core.config.sample_rate
         pcm = np.rint(np.clip(waveform, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
@@ -171,44 +156,6 @@ class WebUIHandler(BaseHTTPRequestHandler):
         self.send_header("X-Model-Id", quote(model_id))
         self.end_headers()
         self.wfile.write(header + pcm)
-
-    def _handle_stream(self, synthesizer, model_id: str, text: str, options: WebUIOptions) -> None:
-        chunks = synthesizer.iter_chunks(text, options)
-        rate = synthesizer.core.config.sample_rate
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("X-Accel-Buffering", "no")
-        self.send_header("X-Sample-Rate", str(rate))
-        self.send_header("X-Model-Id", quote(model_id))
-        self.end_headers()
-
-        def send_event(payload: dict) -> None:
-            data = json.dumps(payload, ensure_ascii=False)
-            self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
-            self.wfile.flush()
-
-        total = 0
-        try:
-            for index, chunk in enumerate(chunks):
-                pcm = np.rint(np.clip(chunk, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
-                total += chunk.size
-                send_event({
-                    "type": "chunk", "index": index, "samples": chunk.size,
-                    "pcm16_base64": base64.b64encode(pcm).decode("ascii"),
-                })
-            send_event({
-                "type": "done", "sample_rate": rate, "samples": total,
-                "model": model_id, "notice": synthesizer.reference_notice,
-            })
-        except OSError:
-            return  # client disconnected; stop synthesizing further segments
-        except Exception as exc:
-            sys.stderr.write(f"Streaming error: {type(exc).__name__}: {exc}\n")
-            try:
-                send_event({"type": "error", "message": str(exc)})
-            except OSError:
-                pass
 
 
 def create_server(

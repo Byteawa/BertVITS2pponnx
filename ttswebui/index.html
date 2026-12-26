@@ -177,9 +177,6 @@
 
     /* ---------- text card ---------- */
     .action-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
-    .mode-field { display: flex; align-items: center; gap: 8px; }
-    .mode-field > span { font-size: 12px; color: var(--muted); white-space: nowrap; }
-    .mode-field .select { width: auto; min-width: 116px; }
     .notice { margin-top: 10px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text); font-size: 12.5px; line-height: 1.5; }
     .notice.error { background: var(--bad-soft); color: var(--bad); }
 
@@ -303,18 +300,10 @@
         </div>
         <textarea id="text" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
         <div class="action-bar">
-          <div class="mode-field">
-            <span title="仅对「合成」按钮生效；加入队列的任务始终全量合成">合成方式</span>
-            <select id="mode" class="select" title="仅对「合成」按钮生效；加入队列的任务始终全量合成">
-              <option value="stream" selected>流式播放</option>
-              <option value="full">全量合成</option>
-            </select>
-          </div>
           <span class="grow"></span>
-          <button id="add-queue" class="btn soft lg" type="button" title="按当前文本与参数加入队列（始终全量合成，合成进行中也可添加）">加入队列</button>
+          <button id="add-queue" class="btn soft lg" type="button" title="按当前文本与参数加入队列（合成进行中也可添加）">加入队列</button>
           <button id="synth" class="btn primary lg" type="button">合成</button>
         </div>
-        <div class="hint" id="mode-hint">流式播放 / 全量合成仅对「合成」按钮生效；「加入队列」的任务始终全量合成。</div>
         <div class="notice" id="notice" style="display:none"></div>
       </section>
 
@@ -450,7 +439,6 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let sampleRate = 44100;
-let audioCtx = null;
 let playback = null;
 let playing = false;
 let seeking = false;
@@ -469,12 +457,6 @@ let queueAdding = false;
 const runningJobs = [];
 const jobQueue = [];
 const doneJobs = [];
-
-function ensureContext() {
-  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  if (audioCtx.state === 'suspended') audioCtx.resume();
-  return audioCtx;
-}
 
 function fmtTime(seconds) {
   const s = Math.max(0, seconds || 0);
@@ -619,10 +601,10 @@ class WaveformView {
   }
 }
 
-/* ---------- 播放控制器：两种模式共用同一组方法 ---------- */
+/* ---------- 播放控制器 ---------- */
 class AudioElementPlayback {
   constructor(element, rate, fallbackDuration = 0) {
-    this.el = element; this.rate = rate; this.paused = true; this.live = false;
+    this.el = element; this.rate = rate; this.paused = true;
     this.fallbackDuration = fallbackDuration;
   }
   duration() {
@@ -633,83 +615,6 @@ class AudioElementPlayback {
   play() { return this.el.play().then(() => { this.paused = false; }); }
   pause() { this.el.pause(); this.paused = true; }
   seek(seconds) { this.el.currentTime = Math.max(0, Math.min(seconds, this.duration() || seconds)); }
-}
-
-class StreamPlayback {
-  constructor(ctx, rate) {
-    this.ctx = ctx;
-    this.rate = rate;
-    this.chunks = [];
-    this.offsets = [];
-    this.totalSamples = 0;
-    this.sources = [];
-    this.pending = [];
-    this.startedAt = null;
-    this.playedUntil = 0;
-    this.paused = false;
-    this.live = true;
-  }
-  duration() { return this.totalSamples / this.rate; }
-  currentTime() {
-    if (this.startedAt === null) return 0;
-    return Math.max(0, Math.min(this.ctx.currentTime - this.startedAt, this.duration()));
-  }
-  addChunk(floats) {
-    const offset = this.totalSamples;
-    this.chunks.push(floats);
-    this.offsets.push(offset);
-    this.totalSamples += floats.length;
-    if (this.paused) this.pending.push({ floats, offset });
-    else this.schedule(floats, offset);
-  }
-  schedule(floats, offset) {
-    const start = Math.max(this.playedUntil, this.ctx.currentTime + 0.02);
-    const buffer = this.ctx.createBuffer(1, floats.length, this.rate);
-    buffer.copyToChannel(floats, 0);
-    const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(this.ctx.destination);
-    source.start(start);
-    this.sources.push(source);
-    this.playedUntil = start + floats.length / this.rate;
-    if (this.startedAt === null) this.startedAt = start;
-  }
-  play() {
-    if (!this.paused) return Promise.resolve();
-    this.paused = false;
-    return this.ctx.resume().then(() => {
-      for (const item of this.pending) this.schedule(item.floats, item.offset);
-      this.pending = [];
-    });
-  }
-  pause() {
-    if (this.paused) return;
-    this.paused = true;
-    this.ctx.suspend();
-  }
-  seek(seconds) {
-    const target = Math.max(0, Math.min(seconds, this.duration()));
-    const startSample = Math.floor(target * this.rate);
-    for (const source of this.sources) { try { source.stop(); } catch (e) { /* already stopped */ } }
-    this.sources = [];
-    this.pending = [];
-    let when = this.ctx.currentTime + 0.03;
-    for (let i = 0; i < this.chunks.length; i++) {
-      const from = this.offsets[i], chunk = this.chunks[i];
-      if (from + chunk.length <= startSample) continue;
-      const sub = chunk.subarray(Math.max(0, startSample - from));
-      const buffer = this.ctx.createBuffer(1, sub.length, this.rate);
-      buffer.copyToChannel(sub, 0);
-      const source = this.ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(this.ctx.destination);
-      source.start(when);
-      this.sources.push(source);
-      when += sub.length / this.rate;
-    }
-    this.playedUntil = when;
-    this.startedAt = this.ctx.currentTime + 0.03 - target;
-  }
 }
 
 const waveform = new WaveformView($('waveform'));
@@ -766,13 +671,7 @@ function setPlaying(value, label) {
 }
 
 function stopPlayback() {
-  if (playback instanceof StreamPlayback) {
-    for (const source of playback.sources) { try { source.stop(); } catch (e) { /* already stopped */ } }
-    playback.sources = [];
-    if (playback.paused && audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
-  } else if (playback instanceof AudioElementPlayback) {
-    playback.el.pause();
-  }
+  if (playback) playback.pause();
   playback = null;
 }
 
@@ -813,7 +712,6 @@ function attachCompletedPreview(job, { autoplay = false } = {}) {
   const res = job.result;
   if (!res) return;
   stopPlayback();
-  ensureContext();
   selectedJobId = job.id;
   $('result').style.display = 'block';
   const player = $('player');
@@ -844,7 +742,7 @@ function selectDoneJob(job, { autoplay = false } = {}) {
 function togglePlay() {
   if (!playback) return;
   const duration = totalDuration();
-  const finished = !playback.live && duration > 0 && playback.currentTime() >= duration - 0.05;
+  const finished = duration > 0 && playback.currentTime() >= duration - 0.05;
   if (playback.paused || finished) {
     if (finished) playback.seek(0);
     setPlaying(true);
@@ -880,13 +778,12 @@ function tick() {
     waveform.setProgress(ratio);
     if (!seeking) $('seek').value = String(Math.round(ratio * 1000));
     $('time').textContent = `${fmtTime(current)} / ${fmtTime(duration)}`;
-    if (!playback.live && duration > 0 && current >= duration - 0.02 && !playback.paused) setPlaying(false, '播放结束');
+    if (duration > 0 && current >= duration - 0.02 && !playback.paused) setPlaying(false, '播放结束');
   }
   updateRunningElapsed();
   if (foregroundJob && foregroundJob.status === 'running' && foregroundJob.startedAt) {
     const elapsed = (performance.now() - foregroundJob.startedAt) / 1000;
-    const produced = foregroundJob.progress.seconds;
-    setStatus(`合成中… ${elapsed.toFixed(1)} s` + (produced > 0 ? `（已生成 ${produced.toFixed(1)} s 音频）` : ''), 'run');
+    setStatus(`合成中… ${elapsed.toFixed(1)} s`, 'run');
   }
   requestAnimationFrame(tick);
 }
@@ -1129,43 +1026,12 @@ function addLibraryReference(name) {
   trackReferenceClip(clip, filePromise);
 }
 
-function pcm16ToFloat(base64) {
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const ints = new Int16Array(bytes.buffer);
-  const floats = new Float32Array(ints.length);
-  for (let i = 0; i < ints.length; i++) floats[i] = ints[i] / 32768.0;
-  return floats;
-}
-
 function wavToFloats(buffer) {
   const view = new DataView(buffer);
   const count = Math.max(0, Math.floor((buffer.byteLength - 44) / 2));
   const floats = new Float32Array(count);
   for (let i = 0; i < count; i++) floats[i] = view.getInt16(44 + i * 2, true) / 32768.0;
   return floats;
-}
-
-function wavBlob(chunks, rate) {
-  const length = chunks.reduce((sum, c) => sum + c.length, 0);
-  const buffer = new ArrayBuffer(44 + length * 2);
-  const view = new DataView(buffer);
-  const write = (offset, str) => { for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i)); };
-  write(0, 'RIFF'); view.setUint32(4, 36 + length * 2, true); write(8, 'WAVE');
-  write(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true); view.setUint32(24, rate, true);
-  view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  write(36, 'data'); view.setUint32(40, length * 2, true);
-  let offset = 44;
-  for (const chunk of chunks) {
-    for (let i = 0; i < chunk.length; i++) {
-      const s = Math.max(-1, Math.min(1, chunk[i]));
-      view.setInt16(offset, s < 0 ? s * 32768 : s * 32767, true);
-      offset += 2;
-    }
-  }
-  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 async function post(path, body) {
@@ -1177,34 +1043,6 @@ async function post(path, body) {
     throw new Error(err.message || err.error || '请求失败');
   }
   return response;
-}
-
-/* ---------- SSE 解析：服务端逐段推送 data: {json}\n\n ---------- */
-function createSseParser(onMessage) {
-  let buffer = '';
-  const dispatch = (frame) => {
-    let data = '';
-    for (const line of frame.split('\n')) {
-      if (line.startsWith('data:')) data += line.slice(5).trimStart() + '\n';
-    }
-    data = data.trim();
-    if (data) onMessage(JSON.parse(data));
-  };
-  return {
-    push(text) {
-      buffer += text.replace(/\r\n/g, '\n');
-      let index;
-      while ((index = buffer.indexOf('\n\n')) >= 0) {
-        const frame = buffer.slice(0, index);
-        buffer = buffer.slice(index + 2);
-        if (frame.trim()) dispatch(frame);
-      }
-    },
-    flush() {
-      if (buffer.trim()) dispatch(buffer);
-      buffer = '';
-    }
-  };
 }
 
 /* ---------- 合成任务：左侧已完成 / 右侧合成中与排队中 ---------- */
@@ -1232,12 +1070,10 @@ function modelLabelFor(modelId) {
   return info.display_name === info.id ? info.id : `${info.display_name}（${info.id}）`;
 }
 
-function makeJob(body, origin, mode) {
+function makeJob(body) {
   const info = modelsInfo.find(m => m.id === body.model);
   return {
     id: ++jobSeq,
-    origin,
-    mode: origin === 'queue' ? 'full' : (mode === 'stream' ? 'stream' : 'full'),
     status: 'queued',
     body,
     text: body.text,
@@ -1247,25 +1083,9 @@ function makeJob(body, origin, mode) {
     createdAt: performance.now(),
     startedAt: null,
     elapsed: 0,
-    progress: { chunks: 0, seconds: 0 },
-    chunks: [],
     result: null,
     error: ''
   };
-}
-
-function concatFloats(chunks) {
-  let total = 0;
-  for (const chunk of chunks) total += chunk.length;
-  const out = new Float32Array(total);
-  let offset = 0;
-  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }
-  return out;
-}
-
-function progressLabel(job) {
-  if (job.mode === 'full') return '全量合成中…';
-  return `已生成 ${job.progress.seconds.toFixed(1)} s（${job.progress.chunks} 段）`;
 }
 
 function renderRunningList() {
@@ -1284,9 +1104,7 @@ function renderRunningList() {
     main.appendChild(title);
     const meta = el('div', 'job-meta');
     meta.appendChild(el('span', '', `模型 ${job.modelLabel}`));
-    const progress = el('span', '', progressLabel(job));
-    progress.dataset.jobProgress = String(job.id);
-    meta.appendChild(progress);
+    meta.appendChild(el('span', '', '合成中…'));
     const elapsedWrap = el('span', '', '用时 ');
     const elapsed = el('span', '', '0.0 s');
     elapsed.dataset.elapsedJob = String(job.id);
@@ -1296,11 +1114,6 @@ function renderRunningList() {
     row.appendChild(main);
     list.appendChild(row);
   }
-}
-
-function refreshRunningProgress(job) {
-  const node = document.querySelector(`[data-job-progress="${job.id}"]`);
-  if (node) node.textContent = progressLabel(job);
 }
 
 function renderQueuedList() {
@@ -1319,7 +1132,7 @@ function renderQueuedList() {
     main.appendChild(title);
     const meta = el('div', 'job-meta');
     meta.appendChild(el('span', '', `#${index + 1} · 模型 ${job.modelLabel}`));
-    meta.appendChild(el('span', '', '等待空闲并行槽位 · 全量合成'));
+    meta.appendChild(el('span', '', '等待空闲并行槽位'));
     main.appendChild(meta);
     row.appendChild(main);
     const actions = el('div', 'job-actions');
@@ -1457,81 +1270,6 @@ function pumpQueue() {
   renderQueuedList();
 }
 
-async function executeStreamJob(job, { foreground = false } = {}) {
-  let livePlayback = null;
-  if (foreground && selectedJobId === job.id) {
-    ensureContext();
-    livePlayback = new StreamPlayback(audioCtx, job.sampleRate);
-    playback = livePlayback;
-  }
-  const isLiveSelected = () => foreground && selectedJobId === job.id && playback === livePlayback;
-  try {
-    const response = await post('/api/stream', job.body);
-    const headerRate = Number(response.headers.get('X-Sample-Rate'));
-    if (Number.isFinite(headerRate) && headerRate > 0) job.sampleRate = headerRate;
-    const parser = createSseParser((msg) => {
-      if (msg.type === 'error') throw new Error(msg.message || '流式合成失败');
-      if (msg.type === 'chunk') {
-        const floats = pcm16ToFloat(msg.pcm16_base64 || '');
-        job.chunks.push(floats);
-        job.progress.chunks++;
-        job.progress.seconds += floats.length / job.sampleRate;
-        if (isLiveSelected()) {
-          livePlayback.addChunk(floats);
-          waveform.append(floats);
-        }
-        refreshRunningProgress(job);
-      } else if (msg.type === 'done') {
-        const doneRate = Number(msg.sample_rate);
-        if (Number.isFinite(doneRate) && doneRate > 0 && doneRate !== job.sampleRate) job.sampleRate = doneRate;
-        if (livePlayback) livePlayback.live = false;
-        if (isLiveSelected()) {
-          if (msg.notice) {
-            $('notice').className = 'notice';
-            $('notice').textContent = msg.notice;
-            $('notice').style.display = 'block';
-          }
-          setPlaying(true);
-        }
-      }
-    });
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parser.push(decoder.decode(value, { stream: true }));
-    }
-    parser.push(decoder.decode());
-    parser.flush();
-  } catch (err) {
-    if (livePlayback) livePlayback.live = false;
-    throw err;
-  }
-  const elapsed = (performance.now() - job.startedAt) / 1000;
-  const floats = concatFloats(job.chunks);
-  const blob = wavBlob(job.chunks, job.sampleRate);
-  const result = {
-    floats,
-    blob,
-    url: URL.createObjectURL(blob),
-    sampleRate: job.sampleRate,
-    duration: floats.length / job.sampleRate,
-    elapsed,
-    chunks: job.progress.chunks,
-    modelLabel: job.modelLabel
-  };
-  completeJob(job, result);
-  if (foreground) {
-    if (isLiveSelected()) {
-      $('metrics').textContent = formatMetrics(result);
-      $('time').textContent = `${fmtTime(result.duration)} / ${fmtTime(result.duration)}`;
-      setDownloadForJob(job);
-    }
-    setStatus(`完成：${result.chunks} 段`, 'ok');
-  }
-}
-
 async function executeFullJob(job, { foreground = false } = {}) {
   const response = await post('/api/synthesize', job.body);
   const rate = Number(response.headers.get('X-Sample-Rate')) || job.sampleRate;
@@ -1546,11 +1284,8 @@ async function executeFullJob(job, { foreground = false } = {}) {
     sampleRate: rate,
     duration,
     elapsed,
-    chunks: 1,
     modelLabel: job.modelLabel
   };
-  job.progress.seconds = duration;
-  job.progress.chunks = 1;
   completeJob(job, result);
   if (foreground && selectedJobId === job.id) {
     attachCompletedPreview(job, { autoplay: true });
@@ -1718,7 +1453,6 @@ $('synth').addEventListener('click', async () => {
   setStatus('合成中…', 'run');
   $('notice').style.display = 'none';
   $('notice').className = 'notice';
-  ensureContext();
   let body;
   try {
     body = await buildBody();
@@ -1729,8 +1463,7 @@ $('synth').addEventListener('click', async () => {
     showNotice(String(err.message || err), 'error');
     return;
   }
-  const mode = $('mode').value === 'stream' ? 'stream' : 'full';
-  const job = makeJob(body, 'synth', mode);
+  const job = makeJob(body);
   foregroundJob = job;
   job.status = 'running';
   job.startedAt = performance.now();
@@ -1738,8 +1471,7 @@ $('synth').addEventListener('click', async () => {
   beginForegroundPreview(job);
   renderJobs();
   try {
-    if (job.mode === 'stream') await executeStreamJob(job, { foreground: true });
-    else await executeFullJob(job, { foreground: true });
+    await executeFullJob(job, { foreground: true });
   } catch (err) {
     const message = String(err.message || err);
     failJob(job, err);
@@ -1758,7 +1490,7 @@ $('add-queue').addEventListener('click', async () => {
   queueAdding = true;
   try {
     const body = await buildBody();
-    const job = makeJob(body, 'queue');
+    const job = makeJob(body);
     jobQueue.push(job);
     renderQueuedList();
     pumpQueue();

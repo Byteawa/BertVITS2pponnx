@@ -1,7 +1,7 @@
 """Pure capability layer for BertVITS2pp ONNX inference.
 
 Core accepts encoded features and returns waveforms; text segmentation and
-streaming/full synthesis strategies belong to frontends (CLI, WebUI, server).
+segment scheduling strategies belong to frontends (CLI, WebUI, server).
 """
 
 from .config import DEFAULT_MODEL_DIR, RuntimeConfig, load_config

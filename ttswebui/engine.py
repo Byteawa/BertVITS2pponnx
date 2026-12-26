@@ -1,4 +1,4 @@
-"""WebUI-owned segmentation, frontend scheduling, streaming and request queueing."""
+"""WebUI-owned segmentation, frontend scheduling, synthesis and request queueing."""
 
 from __future__ import annotations
 
@@ -182,7 +182,7 @@ class WebUIOptions:
 
 
 class WebUISynthesizer:
-    """Hold WebUI-specific streaming/full synthesis strategy on top of pure core."""
+    """Hold WebUI-specific full synthesis strategy on top of pure core."""
 
     def __init__(self, model_dir: str | Path | None = None, *, core: BertVITS2ppCore | None = None) -> None:
         self.core = core if core is not None else BertVITS2ppCore(model_dir or DEFAULT_MODEL_DIR)
@@ -223,38 +223,30 @@ class WebUISynthesizer:
             embeddings, [clip.weight for clip in options.reference_clips]
         )
 
-    def iter_chunks(self, text: str, options: WebUIOptions) -> Iterator[np.ndarray]:
-        """Yield float32 waveform chunks (speech + silence) segment by segment."""
-        speaker_embedding = self._reference_embedding(options)
-
-        def generate() -> Iterator[np.ndarray]:
-            synth = options.synth_options()
-            plans = plan_segments(
-                text, max_chars=options.max_chars, language=options.language,
-                sample_rate=self.core.config.sample_rate,
-                sentence_pause=options.sentence_pause, clause_pause=options.clause_pause,
-            )
-            rng = np.random.default_rng(synth.seed)
-            # Encode one segment at a time so streaming can push each waveform
-            # chunk as soon as its G2P/BERT features and generator finish.
-            for plan in plans:
-                row = self.frontend.encode_batch(
-                    [plan.text], [options.language], exclude_languages=options.exclude_languages,
-                )[0]
-                phones = np.asarray(row["phone_ids"], dtype=np.int64)
-                counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
-                bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)
-                yield self.core.synthesize_from_features(
-                    phones, bert, speaker=options.speaker, speaker_embedding=speaker_embedding,
-                    options=synth, rng=rng,
-                )
-                if plan.pause_samples:
-                    yield np.zeros(plan.pause_samples, dtype=np.float32)
-
-        return generate()
-
     def synthesize(self, text: str, options: WebUIOptions) -> np.ndarray:
-        chunks = list(self.iter_chunks(text, options))
+        """Return the full float32 waveform (speech segments plus inter-segment pauses)."""
+        speaker_embedding = self._reference_embedding(options)
+        synth = options.synth_options()
+        plans = plan_segments(
+            text, max_chars=options.max_chars, language=options.language,
+            sample_rate=self.core.config.sample_rate,
+            sentence_pause=options.sentence_pause, clause_pause=options.clause_pause,
+        )
+        rng = np.random.default_rng(synth.seed)
+        chunks: list[np.ndarray] = []
+        for plan in plans:
+            row = self.frontend.encode_batch(
+                [plan.text], [options.language], exclude_languages=options.exclude_languages,
+            )[0]
+            phones = np.asarray(row["phone_ids"], dtype=np.int64)
+            counts = np.asarray(row["bert_word2ph"], dtype=np.int64)
+            bert = np.repeat(np.asarray(row["bert_features"], dtype=np.float32), counts, axis=0)
+            chunks.append(self.core.synthesize_from_features(
+                phones, bert, speaker=options.speaker, speaker_embedding=speaker_embedding,
+                options=synth, rng=rng,
+            ))
+            if plan.pause_samples:
+                chunks.append(np.zeros(plan.pause_samples, dtype=np.float32))
         return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
 
     def close(self) -> None:
