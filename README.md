@@ -1,6 +1,6 @@
 # BertVITS2pp · ONNX Runtime 推理
 
-父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 选择参考音频克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换。
+父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 服务端带有限队列与并行调度（默认并行 2，常驻模型 2）。
 
 | 目录 | 内容 |
 |---|---|
@@ -8,10 +8,10 @@
 | `finetuned/` | 微调模型目录：每个模型一个子目录（ONNX 与配置被 `.gitignore` 忽略，仅 `README.md` 入库）；CLI 与 WebUI 自动识别 |
 | `ttscore/` | 纯推理核心：会话管理、模型注册与校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、流式写 WAV） |
-| `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖） |
-| `start_webui.bat` | Windows 一键启动 WebUI（可选传入端口，默认 `18080`） |
+| `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）；请求队列与并行调度（`--workers` / `--resident-models` / `--max-queue`） |
+| `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、并行数 2，可选第 1/2 参数分别覆盖） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
-| `references/` | 本地参考音频目录：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框选择 |
+| `references/` | 本地参考音频目录（仅 WAV）：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框添加 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
 
 ## 快速开始
@@ -49,6 +49,26 @@ runtime/python/python.exe bertVITS2pponnx/exporter/export_reference.py
 
 产物：`enc_p.onnx`、`dp.onnx`、`flow.onnx`、`dec.onnx`、`bert.onnx`、`reference_encoder.onnx`，以及 `model_config.json`、`audio_config.json`、`speakers.json`、`speaker_embeddings.npy`、`bert_config.json`、`bert_tokenizer.json`、`reference_config.json`。
 
+#### 模型分片与配置文件（对照父项目）
+
+| 文件 | 父项目来源 | 职责 |
+|---|---|---|
+| `enc_p.onnx` | `TextEncoder`（`models/text_encoder.py`） | 音素 embedding 与 BERT 特征融合，经 12 层 Transformer + 说话人条件 `g` 输出先验分布 `x, m_p, logs_p, x_mask`（192 维隐变量均值 / 对数方差） |
+| `dp.onnx` | `MixedDurationPredictor`（`models/duration_predictor.py`） | 确定性分支 + 随机分支（2 层 flow，噪声由外部显式输入）按 `sdp_ratio` 融合，输出每个音素的帧数（乘 `length_scale` 后向上取整） |
+| `flow.onnx` | `Flow`（`models/flow.py`） | 4 层 residual coupling 流的逆变换，在说话人 AdaLN-Zero 条件下把先验 `z_p` 还原为隐变量 `z` |
+| `dec.onnx` | `Generator` / `OobleckDecoder`（`models/generator.py`、`modules/stable_audio.py`） | DAC / Oobleck 风格声码器，把隐变量 `z` 上采样解码为 44.1 kHz 单声道波形 |
+| `bert.onnx` | `ModernBERT-CJE-large` | 文本语义编码器，导出 `hidden_states[-3]`（1024 维，按 token 与音素对齐池化） |
+| `reference_encoder.onnx` | `SpeakerEncoder.reference_encoder`（`modules/speaker_encoder.py`） | 参考音频分支：1025 维对数幅度谱 → 512 维声纹向量 `g`，可替代 speaker embedding |
+| `model_config.json` | checkpoint `model_config` | 文本编码器 / 时长预测器 / flow / 声码器 / 说话人编码器结构参数 |
+| `audio_config.json` | checkpoint `audio_config` | 44.1 kHz、`n_fft=2048`、`hop_length=512`、reflect `pad=768` 等（参考音频 STFT 也使用它） |
+| `speakers.json` | checkpoint `speakers` | speaker ID → 名称映射（可为空 `{}`） |
+| `speaker_embeddings.npy` | `speaker_encoder.embedding.weight` | 说话人查表嵌入 `[num_speakers, 512]`（基础模型 1 个） |
+| `bert_config.json` | 导出时生成 | `hidden_size=1024`、`max_position_embeddings=8192`、`hidden_state_index=-3` |
+| `bert_tokenizer.json` | `ModernBERT-CJE-large` | BERT fast tokenizer（`tokenizers` 直接读取） |
+| `reference_config.json` | 导出时生成 | `input_channels=1025`、`output_channels=512` |
+
+> 父项目中仅训练阶段使用的 `PosteriorEncoder`（`enc_q`）与 `aligner`（MAS）未导出 ONNX；推理只需要上表分片。
+
 #### 微调模型（`finetuned/`）
 
 每个微调后的模型放一个子目录，例如 `finetuned/my_voice/`：
@@ -69,11 +89,12 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好" --model my_voice -
 
 ### 3. WebUI
 
-直接双击 `start_webui.bat`（也可从命令行运行，第一参数为可选端口，默认 `18080`；若该端口也被占用，可换一个端口，例如 `start_webui.bat 18081`）：
+直接双击 `start_webui.bat`（默认以并行数 2 启动；可选第 1 参数为端口，默认 `18080`；可选第 2 参数为并行数。若端口也被占用，可换一个端口）：
 
 ```bat
 start_webui.bat
 start_webui.bat 18081
+start_webui.bat 18080 3
 ```
 
 > 默认不用 `8080`：若浏览器以前访问过 `http://127.0.0.1:8080` 上的其他 WebUI（如 llama.cpp），其 Service Worker 会从缓存拦截该源，导致看到旧界面并不断请求 `/props`、`/tools` 等接口。可在浏览器开发者工具「应用 → 存储」中清除该源的站点数据，或直接使用脚本默认的 `18080`；另外本服务对未知路径的 404 响应会带 `Clear-Site-Data`，浏览器的旧 Service Worker 在下一次请求后会被自动清理并重载。
@@ -81,15 +102,31 @@ start_webui.bat 18081
 等价的手动命令：
 
 ```bash
-python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080
+python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080 \
+  --workers 2 --resident-models 2 --max-queue 16
 ```
 
-打开 `http://127.0.0.1:18080`：顶部模型下拉框、文本框、参考音频克隆控件、speaker / language / 输出模式及噪声、语速、seed、切分、停顿参数、合成按钮。
+**并发与队列（启动参数）**
 
-- **模型选择**：顶部下拉框自动列出 `base` 与 `finetuned/` 中校验通过的微调模型（选项显示 `显示名（ID）`），下方提示显示说明与无效目录数量；切换后更新 speaker 可用范围与参考音频提示，下一次合成生效。服务端同一时间只保留一个已加载模型，切换时释放旧 ONNX 会话；完成后指标末尾会标注所用模型。
+| 参数 | 默认 | 允许范围 | 说明 |
+|---|---|---|---|
+| `--workers` | `2` | `1..4` | 同时处理的合成请求数；超出范围拒绝启动 |
+| `--resident-models` | `2` | `1..8` | 同时常驻内存的模型数；超出范围拒绝启动 |
+| `--max-queue` | `16` | ≥1 | 等待队列上限（不含正在处理的 `workers` 个）；满时立即返回 HTTP 429 |
+
+- 每个合成请求先校验模型并进入先进先出等待队列；有空闲处理槽位时按模型调度开始执行。
+- 同一模型的请求可在多个槽位并行处理（最多 `--workers` 个）；流式与全量请求都会占用一个槽位直到响应结束。
+- 多个模型同时有待处理请求时，优先调度**待处理请求数最多**的模型（并列时优先已常驻模型，其次先到者），尽量把该模型的当前队列跑完再换模型；`--resident-models 1` 即单模型批量切换模式。
+- 常驻模型缓存按 LRU 管理：需要加载未常驻模型而缓存已满时，只驱逐当前**没有在途请求**的空闲模型（优先驱逐没有等待请求者），不会打断正在推理或流式输出的请求；若常驻模型全部在途，请求排队等待。
+- 首次切换到某模型需要加载 ONNX 会话，排队请求的等待时间会包含模型加载时间；队列满时 `/api/synthesize` 返回 `429 {"error": ...}`，`/api/stream` 返回 `429 {"type":"error","message":...}`。
+
+打开 `http://127.0.0.1:18080`：顶部模型下拉框、文本框、参考音频克隆控件（可多段 WAV 列表与权重）、speaker / language / 输出模式及噪声、语速、seed、切分、停顿参数、合成按钮。
+
+- **模型选择**：顶部下拉框自动列出 `base` 与 `finetuned/` 中校验通过的微调模型（选项显示 `显示名（ID）`），下方提示显示说明与无效目录数量；切换后更新 speaker 可用范围与参考音频提示，下一次合成生效。服务端按 `--resident-models` 常驻模型（默认 2），超出时按上述 LRU 空闲驱逐规则释放旧 ONNX 会话；完成后指标末尾会标注所用模型。
 - 输出模式：**流式播放**（逐段 NDJSON，边生成边用 Web Audio 播放）或 **全量合成**（一次返回 WAV 后播放）。
-- **声线克隆**：选择一段参考音频（建议 3~10 秒清晰单人语音，最长 30 秒），浏览器解码并重采样为 44.1kHz 单声道后随请求发送 PCM16；合成时使用参考音频声纹。不选择时使用 `speaker` 编号；点击「清除」可恢复为 speaker 编号。支持浏览器能解码的格式（WAV / MP3 / FLAC 等）。
-  - 两种来源：本地文件选择框上传，或在下方下拉框直接选择 `references/` 目录里的已有音频（如 `Colombia.wav`）；新增/删除文件后点「刷新列表」更新。
+- **声线克隆（多段 WAV）**：可添加一段或多段参考音频（每段建议 3~10 秒清晰单人语音，最长 30 秒，**仅支持 WAV**），浏览器解码并重采样为 44.1kHz 单声道后随请求发送 PCM16；每段可填权重（默认 1，提交时按权重总和归一化，服务端按权重混合声纹）。未添加参考音频时使用 `speaker` 编号；点击「清空」或单段「移除」可调整列表。
+  - 两种来源：本地文件选择框可多选 WAV 上传；或在下方下拉框逐个添加 `references/` 目录里的已有 WAV（如 `Colombia.wav`，同名文件不会重复添加）；新增/删除文件后点「刷新列表」更新。
+  - 权重必须是非负数字且总和大于 0，否则合成前即在页面提示错误；非 `.wav` 扩展名会被忽略并提示。
 - 合成完成后下方显示**波形**：已播放部分高亮、带进度游标；可直接点击波形任意位置跳转。
 - **播放控制**：播放/暂停按钮、进度条（可拖动跳转）、`mm:ss.s / mm:ss.s` 时间标签；播放结束自动复位，再点播放从头重播。
 - **合成计时与实时因子**：点击合成即开始计时，状态栏实时显示已用秒数（流式模式同时显示已生成音频时长）；完成后波形下方显示「合成耗时 / 音频时长 / RTF / 相对实时倍速」，其中 `RTF = 合成耗时 ÷ 音频时长`，越小越快。
@@ -102,9 +139,12 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语音合成。" -o workspace/out.wav
 # 流式：每段合成完立即写入 WAV
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "很长的文本…" --stream -o workspace/out.wav
-# 参考音频克隆（PCM WAV，最长 30 秒）
+# 参考音频克隆（单段 PCM WAV，最长 30 秒）
 python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，欢迎使用语音合成。" \
   --reference-audio references/Colombia.wav -o workspace/clone.wav
+# 多段参考音频按权重混合声纹（70% a.wav + 30% b.wav，仅 WAV）
+python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好，世界。" \
+  --reference-audio references/a.wav references/b.wav --reference-weights 7 3 -o workspace/mix.wav
 # 查看可选模型（基础模型 + finetuned/ 下的微调模型）
 python-3.13.10-embed-amd64/python.exe ttscli/main.py --list-models
 # 使用微调模型（文件夹名或 finetune.json 中的 display_name）
@@ -132,7 +172,8 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | `--model-dir` | — | 直接指定模型目录（与 `--model` 互斥；都不给时使用基础 `models/`） |
 | `--finetuned-dir` | `finetuned/` | 微调模型父目录（每个子目录一个模型） |
 | `--features` | — | `.npz`（含 `phone_ids`、`bert_features`）跳过前端直接推理 |
-| `--reference-audio` | — | 参考音频 WAV 路径（PCM 8/16/24/32-bit，最长 30 秒），用于声线克隆 |
+| `--reference-audio` | — | 一个或多个参考 WAV 路径（`nargs="+"`，仅 PCM 8/16/24/32-bit WAV，每段最长 30 秒），用于声线克隆 / 多段混合 |
+| `--reference-weights` | 等权 | 与 `--reference-audio` 顺序对应的相对权重（非负有限且总和 >0，自动归一化）；必须同时提供 `--reference-audio` |
 | `--stream` | 关 | 边合成边写 WAV |
 | `--noise-scale` | 0.6 | z_p 采样噪声强度 |
 | `--noise-scale-w` | 0.8 | 时长 SDP 采样噪声强度 |
@@ -148,12 +189,12 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 单页 WebUI |
-| `GET /api/health` | 可带 `?model=<ID>` 查询指定模型（不加载 ONNX）；返回 `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models"}`；未知或无效模型返回 400 |
-| `GET /api/models` | `{"dir", "base_dir", "default", "active", "models": [...]}`：列出基础模型与 `finetuned/` 下所有子目录。每项含 `id`、`display_name`、`description`、`path`、`builtin`、`valid`、`missing`、`errors`、`warnings`、`sample_rate`、`speaker_count`、`speakers`（ID→名称）、`reference_audio_supported`、`metadata`、`reference_notice`；`active` 为当前已加载模型（未加载过则为 `default`） |
-| `GET /api/references` | `{"dir", "files": [{"name", "size"}]}`：列出 `references/` 目录下可用的参考音频（`.wav/.mp3/.flac/.ogg/.m4a/.aac/.opus`） |
-| `GET /api/reference?name=<文件名>` | 返回 `references/` 中对应音频的原始字节；仅接受裸文件名，路径穿越或不存在返回 404 |
-| `POST /api/synthesize` | JSON 请求体 → `200 audio/wav`（单声道 16-bit；采样率见 `X-Sample-Rate` 与模型配置），响应头 `X-Model-Id` 为实际使用模型 ID 的 URL 编码；错误返回 `{"error": ...}` |
-| `POST /api/stream` | JSON 请求体 → `200 application/x-ndjson` 流；响应头 `X-Model-Id` 同上 |
+| `GET /api/health` | 可带 `?model=<ID>` 查询指定模型（不加载 ONNX）；返回 `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "workers", "resident_models", "max_queue", "loaded_models"}`；未知或无效模型返回 400 |
+| `GET /api/models` | `{"dir", "base_dir", "default", "active", "models": [...]}`：列出基础模型与 `finetuned/` 下所有子目录。每项含 `id`、`display_name`、`description`、`path`、`builtin`、`valid`、`missing`、`errors`、`warnings`、`sample_rate`、`speaker_count`、`speakers`（ID→名称）、`reference_audio_supported`、`metadata`、`reference_notice`；`active` 为最近一次调度的模型（未处理过请求则为 `default`） |
+| `GET /api/references` | `{"dir", "files": [{"name", "size"}]}`：列出 `references/` 目录下可用的参考音频（仅 `.wav`） |
+| `GET /api/reference?name=<文件名>` | 返回 `references/` 中对应 `.wav` 的原始字节；仅接受裸文件名，非 `.wav`、路径穿越或不存在返回 404 |
+| `POST /api/synthesize` | JSON 请求体 → `200 audio/wav`（单声道 16-bit；采样率见 `X-Sample-Rate` 与模型配置），响应头 `X-Model-Id` 为实际使用模型 ID 的 URL 编码；参数错误返回 `400 {"error": ...}`，队列已满返回 `429 {"error": ...}` |
+| `POST /api/stream` | JSON 请求体 → `200 application/x-ndjson` 流；响应头 `X-Model-Id` 同上；参数错误返回 `400`、队列已满返回 `429`，错误体为 `{"type":"error","message":"..."}` |
 
 `POST` 请求字段（两种接口相同）：
 
@@ -171,19 +212,20 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
   "max_chars": 75,
   "sentence_pause": 0.2,
   "clause_pause": 0.1,
-  "reference_audio": "",
-  "reference_pcm16": null,
-  "reference_sample_rate": 44100
+  "reference_clips": [
+    {"name": "a.wav", "pcm16": "<base64>", "sample_rate": 44100, "weight": 1.0},
+    {"name": "b.wav", "pcm16": "<base64>", "sample_rate": 44100, "weight": 3.0}
+  ]
 }
 ```
 
 - `seed` 传 `null`（或空字符串）表示随机；省略时默认 `20261225`。
-- `model`：模型 ID 或 `display_name`（如 `"base"`、`"my_voice"`），省略/空字符串使用服务端当前默认模型；未知或校验不通过的模型返回 400。服务端按请求切换模型，同一时间只保留一个已加载模型，切换时释放旧会话（请求之间串行执行）。
-- 参考音频克隆：`reference_pcm16` 为单声道 16-bit little-endian PCM 的 base64 字符串，`reference_sample_rate` 为对应采样率（可省略，默认 44100）；最大 30 秒，请求体上限 16 MiB。`reference_audio` 仅作文件名/标签记录（WebUI 从 `references/` 选择时就是该文件名，由前端读取 `/api/reference` 后解码成 PCM 再提交，推理接口不变）。两者为空或不传时按 `speaker` 编号合成。
+- `model`：模型 ID 或 `display_name`（如 `"base"`、`"my_voice"`），省略/空字符串使用服务端当前默认模型；未知或校验不通过的模型返回 400。服务端按 `--workers` 并行处理请求，按 `--resident-models` 常驻模型（LRU 驱逐空闲模型）；多个模型同时有等待请求时优先处理待处理请求数最多的模型（并列时优先已常驻模型，其次先到者）；等待队列上限 `--max-queue`（不含在途请求），满时返回 429。
+- 参考音频克隆：`reference_clips` 为数组（仅 WAV；每项 `pcm16` 为单声道 16-bit little-endian PCM 的 base64，`sample_rate` 默认 44100，`weight` 默认 1 且须为非负有限数字、总和 >0，`name` 仅作标签）；每段最长 30 秒，服务端按权重总和归一化后加权混合声纹；请求体上限 64 MiB。`reference_clips` 为空数组/省略时按 `speaker` 编号合成。为兼容旧客户端仍接受单选字段 `reference_pcm16` + `reference_sample_rate`（可带 `reference_audio` 标签，等价于单段权重 1）。
 - `/api/stream` 每行一个 NDJSON：
   - `{"type":"chunk","index":0,"samples":22050,"pcm16_base64":"..."}`
   - `{"type":"done","sample_rate":44100,"samples":169000,"model":"base","notice":"..."}`
-  - 失败：`{"type":"error","message":"..."}`（HTTP 400 / 500，或输出流中的 error 行）
+  - 失败：`{"type":"error","message":"..."}`（HTTP 400 / 429 / 500，或输出流中的 error 行）
 
 ## 推理链路
 
@@ -192,9 +234,10 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
  ├─ TextFrontend（G2P + tokenizers + bert.onnx，延迟加载）
  │    → phone_ids (N,) / bert_word2ph (N,)；BERT hidden_states[-3] 按 token→音素计数池化 → bert_features (N,1024)
  ├─ plan_segments：split_text_segments(max_chars ≤ 75) → 每段 (text, boundary_kind, pause_samples)
- ├─ 可选参考音频克隆：
- │    reference audio → log_linear_spectrogram（NumPy：reflect pad + Hann STFT + log clamp）
- │                    → [1,T,1025] + mask → reference_encoder.onnx → g (1,512,1)
+ ├─ 可选参考音频克隆（1~N 段 WAV，按权重归一化混合）：
+ │    每段 WAV → log_linear_spectrogram（NumPy：reflect pad + Hann STFT + log clamp）
+ │             → [1,T,1025] + mask → reference_encoder.onnx → g_i (1,512,1)
+ │    g = Σ (weight_i / Σ weight) * g_i → g (1,512,1)
  └─ 逐段 BertVITS2ppCore.synthesize_from_features：
       g = 参考音频声纹 embedding（若提供）否则 speaker_embeddings[speaker]   (1,512,1)
       x, m_p, logs_p, x_mask = enc_p(phone, phone_lengths, bert, g)
@@ -227,14 +270,21 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 微调模型注册与切换另做过（用与基础权重相同的模拟微调目录：不含 `bert*` 与 `reference_encoder.onnx`，并另放一个缺文件的无效目录）：`--list-models` 正确列出并标记无效目录；CLI `base` / `--model smoke_voice` / 显示名 / `--stream` / `--features` / `--model-dir` 输出逐字节一致；回退基础 `reference_encoder.onnx` 后带参考音频同样逐字节一致；`/api/models` 元数据与校验正确；WebUI `/api/synthesize`、`/api/stream` 在 `base` 与微调模型间来回切换输出逐字节一致，`X-Model-Id` 与 `done.model` 正确；未知/无效模型返回 400；无头浏览器验证下拉框选项、模型说明、speaker 提示、参考音频提示、请求 `model` 字段与指标中的模型标签；模型切换时旧 ONNX 会话被释放、同模型复用。
 
+多段参考音频与并行队列另做过（内嵌环境）：
+
+- **CLI**：单段参考输出 == 同文件双段等权（`1 1`）== 权重 `1 0`；第二段单段输出 == 权重 `0 1`；`7 3` 混合输出与两段单段均不同；`--stream` 与全量输出逐字节一致；权重数量不匹配、缺 `--reference-audio`、负数/全零权重、非 WAV 输入均以非零退出码并给出明确错误信息（`Unsupported or invalid WAV file: ...`）。
+- **WebUI / HTTP**：`reference_clips` 单段、双段同文件等权、权重 `1 0` / `0 1` 与对应单段输出逐字节一致；旧单段字段 `reference_pcm16` 与 `reference_clips` 单段等价；`7 3` 混合声纹与手算 `0.7*e_a + 0.3*e_b` 最大误差 `0.0`；`/api/stream` 拼接 PCM == `/api/synthesize` WAV 的 PCM 部分；负权重/全零权重/非法 base64/缺 `pcm16` 返回 400；超过 30 秒的参考段被拒绝；`/api/references` 与 `/api/reference` 只接受 `.wav`（临时 `.mp3` 不列出且 404，`../README.md` 等 404）。
+- **队列与并发**（假合成器单测 + 真实 HTTP）：`--workers 2` 同模型两请求可同时在途；`--workers 1 --max-queue 1` 时第 3 个并发请求返回 429（全量 JSON 与流式 NDJSON 错误体均验证）；`--resident-models 1` 下按待处理数优先的实测顺序为 `A1 → B1 → B2 → A2`，模型加载顺序 `A → B → A`；`--resident-models 2` 允许两个不同模型请求同时运行；`--workers 0/5`、`--resident-models 0/9`、`--max-queue 0` 均以退出码 1 拒绝启动（`--workers abc` argparse 退出码 2）。
+- **无头 Edge + CDP（WebUI）**：文件选择框 `multiple` 且 `accept=".wav,audio/wav"`；references 下拉框只列 `.wav`；逐个添加两段 WAV 后列表显示名称/时长/权重输入并提示总时长；权重 `7 3` 时请求体 `reference_clips` 为两段 44.1k PCM16 base64（`legacyFields=false`）；全零权重在页面提示且不发起合成；`7 3` 流式合成成功并显示 RTF 与模型标签；单段「移除」与「清空」后请求不再携带参考字段；`node --check` 通过。
+
 ## 已知限制
 
-- **参考音频克隆**为单段参考音频（未做多段混合与区间裁剪）；建议 3~10 秒清晰单人语音，最长 30 秒；克隆效果取决于参考音频是否接近训练数据分布。WebUI 由浏览器解码并重采样为 44.1k 单声道（支持 WAV/MP3/FLAC 等浏览器格式），CLI 支持 PCM 8/16/24/32-bit WAV（其他格式需先转 WAV）；CLI 使用线性重采样，与旧版 torchaudio 重采样可能有细微差异。
+- **参考音频克隆**支持 1~N 段 WAV 按权重混合（CLI `--reference-weights` / WebUI 每段权重），未做区间裁剪；每段建议 3~10 秒清晰单人语音，最长 30 秒；克隆效果取决于参考音频是否接近训练数据分布。仅支持 WAV：WebUI 上传与 `references/` 只接受 `.wav`（浏览器解码并重采样为 44.1k 单声道），CLI 支持 PCM 8/16/24/32-bit WAV（其他格式需先转 WAV）；CLI 使用线性重采样，与旧版 torchaudio 重采样可能有细微差异。WebUI 请求体上限 64 MiB（约 18 段 30 秒满长 PCM16）。
 - 内嵌 `onnxruntime 1.32` 仅提供 `CPUExecutionProvider`；GPU 加速需另装 `onnxruntime-gpu` / `onnxruntime-directml` 并传 `providers`。
 - 声码器与 BERT 均为 FP32；量化 / FP16 尚未启用。
 - `tokenizers` 必须 `<1`（见上）。
 - 微调模型需与基础模型架构兼容（`bert_channels` 与基础 BERT `hidden_size` 一致；采样率等以各自 `audio_config.json` 为准）；本轮未提供从微调 checkpoint 导出/打包到 `finetuned/` 的脚本。
-- WebUI 模型切换按请求串行执行（同一时间处理一个合成请求），避免切换模型时释放正在使用的 ONNX 会话。
+- WebUI 并发上限为 `--workers 1..4`、常驻模型上限为 `--resident-models 1..8`，超出范围拒绝启动；多个不同模型同时请求时需要切换模型，只能等当前在途请求全部结束后才切换/加载，即使仍有空闲并行槽位；模型加载期间持有调度锁，新请求入队会短暂等待；队列只限制等待中的请求（不含在途请求），满则 429，暂无排队超时或请求取消机制；常驻模型越多内存占用越高。
 
 ## 许可
 

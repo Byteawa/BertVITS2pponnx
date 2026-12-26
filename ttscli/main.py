@@ -19,6 +19,7 @@ from ttscore import (
     MAX_SEGMENT_CHARS,
     SynthOptions,
     discover_models,
+    normalize_reference_weights,
     resolve_model,
 )
 from ttscore.audio import StreamingWavWriter, write_wav
@@ -47,7 +48,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--model-dir", default=None, help="Direct path to an exported model directory (overrides --model)",
     )
     parser.add_argument("--features", help="Optional .npz with phone_ids and bert_features (skip frontend)")
-    parser.add_argument("--reference-audio", help="Reference WAV for voice cloning (PCM 8/16/24/32-bit, up to 30s)")
+    parser.add_argument(
+        "--reference-audio",
+        nargs="+",
+        metavar="WAV",
+        help="One or more reference WAVs for voice cloning (PCM 8/16/24/32-bit, each up to 30s)",
+    )
+    parser.add_argument(
+        "--reference-weights",
+        nargs="+",
+        type=float,
+        metavar="WEIGHT",
+        help="Relative weight per reference clip, in input order (default: equal weights)",
+    )
     parser.add_argument("--stream", action="store_true", help="Write WAV incrementally as segments complete")
     parser.add_argument("--noise-scale", type=float, default=0.6)
     parser.add_argument("--noise-scale-w", type=float, default=0.8)
@@ -109,6 +122,18 @@ def report_output(
     )
 
 
+def validate_reference_args(args) -> None:
+    """Reject reference weight options that cannot be matched to reference clips."""
+    if args.reference_weights is None:
+        return
+    if not args.reference_audio:
+        raise SystemExit("--reference-weights requires --reference-audio")
+    try:
+        normalize_reference_weights(len(args.reference_audio), args.reference_weights)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.list_models:
@@ -116,6 +141,7 @@ def main(argv=None) -> int:
         return 0
     if args.text is None and args.features is None:
         raise SystemExit("Provide text or --features")
+    validate_reference_args(args)
     try:
         model_label, model_path = resolve_cli_model(args)
     except ValueError as exc:
@@ -128,42 +154,49 @@ def main(argv=None) -> int:
         sdp_ratio=args.sdp_ratio,
         seed=args.seed,
     )
-    if args.features is not None:
-        core = BertVITS2ppCore(model_path, options=options)
-        started = time.perf_counter()
-        speaker_embedding = core.embed_reference(args.reference_audio) if args.reference_audio else None
-        with np.load(args.features) as bundle:
-            waveform = core.synthesize_from_features(
-                bundle["phone_ids"], bundle["bert_features"], speaker=args.speaker,
-                speaker_embedding=speaker_embedding, options=options,
+    try:
+        if args.features is not None:
+            core = BertVITS2ppCore(model_path, options=options)
+            started = time.perf_counter()
+            speaker_embedding = (
+                core.embed_references(args.reference_audio, weights=args.reference_weights)
+                if args.reference_audio
+                else None
             )
-        write_wav(args.output, waveform, core.config.sample_rate)
-        elapsed = time.perf_counter() - started
-        report_output(args.output, waveform.size, core.config.sample_rate, elapsed, model=model_label)
-        return 0
+            with np.load(args.features) as bundle:
+                waveform = core.synthesize_from_features(
+                    bundle["phone_ids"], bundle["bert_features"], speaker=args.speaker,
+                    speaker_embedding=speaker_embedding, options=options,
+                )
+            write_wav(args.output, waveform, core.config.sample_rate)
+            elapsed = time.perf_counter() - started
+            report_output(args.output, waveform.size, core.config.sample_rate, elapsed, model=model_label)
+            return 0
 
-    synth = CLISynthesizer(model_path, dictionary_path=args.dictionary)
-    kwargs = dict(
-        speaker=args.speaker, language=args.language, exclude_languages=args.exclude_languages,
-        options=options, reference_audio=args.reference_audio, max_chars=args.max_chars,
-        sentence_pause=args.sentence_pause, clause_pause=args.clause_pause,
-    )
-    started = time.perf_counter()
-    if args.stream:
-        with StreamingWavWriter(args.output, synth.core.config.sample_rate) as writer:
-            for chunk in synth.iter_chunks(args.text, **kwargs):
-                writer.write(chunk)
-        elapsed = time.perf_counter() - started
-        report_output(
-            args.output, writer.samples, synth.core.config.sample_rate, elapsed,
-            streamed=True, model=model_label,
+        synth = CLISynthesizer(model_path, dictionary_path=args.dictionary)
+        kwargs = dict(
+            speaker=args.speaker, language=args.language, exclude_languages=args.exclude_languages,
+            options=options, reference_audio=args.reference_audio, reference_weights=args.reference_weights,
+            max_chars=args.max_chars, sentence_pause=args.sentence_pause, clause_pause=args.clause_pause,
         )
-    else:
-        waveform = synth.synthesize(args.text, **kwargs)
-        write_wav(args.output, waveform, synth.core.config.sample_rate)
-        elapsed = time.perf_counter() - started
-        report_output(args.output, waveform.size, synth.core.config.sample_rate, elapsed, model=model_label)
-    return 0
+        started = time.perf_counter()
+        if args.stream:
+            with StreamingWavWriter(args.output, synth.core.config.sample_rate) as writer:
+                for chunk in synth.iter_chunks(args.text, **kwargs):
+                    writer.write(chunk)
+            elapsed = time.perf_counter() - started
+            report_output(
+                args.output, writer.samples, synth.core.config.sample_rate, elapsed,
+                streamed=True, model=model_label,
+            )
+        else:
+            waveform = synth.synthesize(args.text, **kwargs)
+            write_wav(args.output, waveform, synth.core.config.sample_rate)
+            elapsed = time.perf_counter() - started
+            report_output(args.output, waveform.size, synth.core.config.sample_rate, elapsed, model=model_label)
+        return 0
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 if __name__ == "__main__":

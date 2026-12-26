@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from .config import load_config
-from .reference import MAX_REFERENCE_SECONDS, load_reference_embedding
+from .reference import (
+    MAX_REFERENCE_SECONDS,
+    blend_reference_embeddings,
+    load_reference_embedding,
+)
 from .sessions import OnnxSessions
 from .speaker import SpeakerBank
 
@@ -85,6 +90,20 @@ class BertVITS2ppCore:
     ) -> np.ndarray:
         """Encode a reference WAV/waveform into a [1, 512, 1] speaker embedding."""
         return load_reference_embedding(self, source, sample_rate=sample_rate)
+
+    def embed_references(
+        self,
+        sources: str | Path | bytes | Sequence[str | Path | bytes],
+        *,
+        weights: Sequence[float] | None = None,
+    ) -> np.ndarray:
+        """Encode one or more reference WAVs and return their weighted [1, 512, 1] embedding."""
+        if isinstance(sources, (str, bytes, Path)):
+            items: list[str | Path | bytes] = [sources]
+        else:
+            items = list(sources)
+        embeddings = [self.embed_reference(source) for source in items]
+        return blend_reference_embeddings(embeddings, weights)
 
     def synthesize_from_features(
         self,

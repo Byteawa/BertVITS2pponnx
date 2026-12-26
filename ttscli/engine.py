@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -44,14 +44,21 @@ class CLISynthesizer:
         language: str = "chinese",
         exclude_languages=(),
         options: SynthOptions | None = None,
-        reference_audio: str | Path | None = None,
+        reference_audio: str | Path | Sequence[str | Path] | None = None,
+        reference_weights: Sequence[float] | None = None,
         max_chars: int = 75,
         sentence_pause: float = 0.2,
         clause_pause: float = 0.1,
     ) -> Iterator[np.ndarray]:
         """Yield float32 waveform chunks (speech + pause silence) in order."""
         opts = options if options is not None else self.core.options
-        speaker_embedding = self.core.embed_reference(reference_audio) if reference_audio is not None else None
+        if reference_weights is not None and reference_audio is None:
+            raise ValueError("reference_weights requires reference_audio")
+        speaker_embedding = (
+            self.core.embed_references(reference_audio, weights=reference_weights)
+            if reference_audio is not None
+            else None
+        )
         plans = plan_segments(
             text, max_chars=max_chars, language=language,
             sample_rate=self.core.config.sample_rate,

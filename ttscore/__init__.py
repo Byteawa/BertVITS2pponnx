@@ -12,7 +12,13 @@ from .pipeline import (
     alignment_from_durations,
     expand_prior,
 )
-from .reference import MAX_REFERENCE_SECONDS, log_linear_spectrogram, reference_embedding
+from .reference import (
+    MAX_REFERENCE_SECONDS,
+    blend_reference_embeddings,
+    log_linear_spectrogram,
+    normalize_reference_weights,
+    reference_embedding,
+)
 from .registry import (
     BASE_MODEL_ID,
     FINETUNED_DIR,
@@ -41,11 +47,13 @@ __all__ = [
     "SpeakerBank",
     "SynthOptions",
     "alignment_from_durations",
+    "blend_reference_embeddings",
     "discover_models",
     "expand_prior",
     "inspect_model",
     "load_config",
     "log_linear_spectrogram",
+    "normalize_reference_weights",
     "plan_segments",
     "reference_embedding",
     "resolve_model",

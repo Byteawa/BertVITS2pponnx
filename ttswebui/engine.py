@@ -1,4 +1,4 @@
-"""WebUI-owned segmentation, frontend scheduling and streaming strategy."""
+"""WebUI-owned segmentation, frontend scheduling, streaming and request queueing."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import base64
 import binascii
 import gc
 import threading
+from collections import Counter, OrderedDict, deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -20,7 +21,9 @@ from ttscore import (
     BertVITS2ppCore,
     ModelInfo,
     SynthOptions,
+    blend_reference_embeddings,
     discover_models,
+    normalize_reference_weights,
     plan_segments,
     resolve_model,
 )
@@ -28,10 +31,20 @@ from ttscore.config import DEFAULT_MODEL_DIR
 from ttscore.frontend.text import TextFrontend
 
 REFERENCES_DIR = Path(__file__).resolve().parent.parent / "references"
-REFERENCE_AUDIO_SUFFIXES = (".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus")
+REFERENCE_AUDIO_SUFFIXES = (".wav",)
+# Reference clips are sent as base64 PCM16; 64 MiB fits several 30-second clips.
+MAX_REQUEST_BYTES = 64 * 1024 * 1024
+
+DEFAULT_WORKERS = 2
+MAX_WORKERS = 4
+DEFAULT_RESIDENT_MODELS = 2
+MAX_RESIDENT_MODELS = 8
+DEFAULT_MAX_QUEUE = 16
 
 REFERENCE_AUDIO_NOTICE = "当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。"
-REFERENCE_AUDIO_READY_NOTICE = "已启用参考音频克隆：上传参考音频或从 references 目录选择已有文件即可使用其声线合成；未选择时使用 speaker 编号。"
+REFERENCE_AUDIO_READY_NOTICE = (
+    "已启用参考音频克隆：仅支持 WAV，可上传或从 references 目录添加多段参考音频并按权重混合声纹；未添加时使用 speaker 编号。"
+)
 
 
 def reference_notice(supported: bool) -> str:
@@ -51,7 +64,7 @@ def list_reference_files(directory: str | Path | None = None) -> list[dict]:
 
 
 def resolve_reference_file(name: str, directory: str | Path | None = None) -> Path:
-    """Resolve a bare filename inside the references folder, rejecting path traversal."""
+    """Resolve a bare WAV filename inside the references folder, rejecting path traversal."""
     root = (Path(directory) if directory is not None else REFERENCES_DIR).resolve()
     if not name or Path(name).name != name:
         raise ValueError("Invalid reference audio name")
@@ -59,6 +72,16 @@ def resolve_reference_file(name: str, directory: str | Path | None = None) -> Pa
     if path.parent != root or not path.is_file() or path.suffix.lower() not in REFERENCE_AUDIO_SUFFIXES:
         raise ValueError(f"Reference audio not found: {name}")
     return path
+
+
+@dataclass(frozen=True)
+class ReferenceClip:
+    """One reference clip sent by the WebUI as base64 mono PCM16."""
+
+    pcm16: str = field(repr=False)
+    sample_rate: int = 44100
+    weight: float = 1.0
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -74,9 +97,7 @@ class WebUIOptions:
     max_chars: int = MAX_SEGMENT_CHARS
     sentence_pause: float = 0.2
     clause_pause: float = 0.1
-    reference_audio: str = field(default="", repr=False)
-    reference_pcm16: str = field(default="", repr=False)
-    reference_sample_rate: int = 44100
+    reference_clips: tuple[ReferenceClip, ...] = ()
 
     @classmethod
     def from_payload(cls, payload: dict) -> WebUIOptions:
@@ -91,6 +112,49 @@ class WebUIOptions:
         seed = payload.get("seed", DEFAULT_SEED)
         if seed in ("", None):
             seed = None
+
+        raw_clips = payload.get("reference_clips")
+        clips: list[ReferenceClip] = []
+        if raw_clips is not None:
+            if not isinstance(raw_clips, list):
+                raise ValueError("reference_clips must be a list")
+            for index, item in enumerate(raw_clips):
+                if not isinstance(item, dict):
+                    raise ValueError(f"reference_clips[{index}] must be an object")
+                pcm = item.get("pcm16", "")
+                if not isinstance(pcm, str) or not pcm:
+                    raise ValueError(f"reference_clips[{index}].pcm16 must be a nonempty base64 string")
+                try:
+                    rate = int(item.get("sample_rate") or 44100)
+                    weight = float(item.get("weight", 1.0))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"reference_clips[{index}] has an invalid sample_rate or weight"
+                    ) from exc
+                clips.append(ReferenceClip(
+                    pcm16=pcm,
+                    sample_rate=rate,
+                    weight=weight,
+                    name=str(item.get("name", "") or ""),
+                ))
+        legacy_pcm = payload.get("reference_pcm16")
+        if not clips and isinstance(legacy_pcm, str) and legacy_pcm:
+            try:
+                rate = int(payload.get("reference_sample_rate") or 44100)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("reference_sample_rate must be an integer") from exc
+            clips.append(ReferenceClip(
+                pcm16=legacy_pcm,
+                sample_rate=rate,
+                weight=1.0,
+                name=str(payload.get("reference_audio", "") or ""),
+            ))
+        if clips:
+            try:
+                normalize_reference_weights(len(clips), [clip.weight for clip in clips])
+            except ValueError as exc:
+                raise ValueError(f"Invalid reference_clips weights: {exc}") from exc
+
         return cls(
             speaker=speaker,
             language=str(payload.get("language", "chinese")),
@@ -103,9 +167,7 @@ class WebUIOptions:
             max_chars=int(payload.get("max_chars", MAX_SEGMENT_CHARS)),
             sentence_pause=float(payload.get("sentence_pause", 0.2)),
             clause_pause=float(payload.get("clause_pause", 0.1)),
-            reference_audio=str(payload.get("reference_audio", "")),
-            reference_pcm16=str(payload.get("reference_pcm16", "") or ""),
-            reference_sample_rate=int(payload.get("reference_sample_rate") or 44100),
+            reference_clips=tuple(clips),
         )
 
     def synth_options(self) -> SynthOptions:
@@ -140,20 +202,25 @@ class WebUISynthesizer:
         return reference_notice(self.reference_audio_supported)
 
     def _reference_embedding(self, options: WebUIOptions) -> np.ndarray | None:
-        if not options.reference_pcm16:
+        if not options.reference_clips:
             return None
         if not self.reference_audio_supported:
             raise ValueError(
                 "Reference audio cloning requires reference_encoder.onnx in the model folder or base models"
             )
-        try:
-            raw = base64.b64decode(options.reference_pcm16, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise ValueError("reference_pcm16 is not valid base64") from exc
-        if not raw or len(raw) % 2:
-            raise ValueError("reference_pcm16 must contain 16-bit PCM samples")
-        waveform = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
-        return self.core.embed_reference(waveform, sample_rate=options.reference_sample_rate)
+        embeddings = []
+        for index, clip in enumerate(options.reference_clips):
+            try:
+                raw = base64.b64decode(clip.pcm16, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError(f"reference_clips[{index}].pcm16 is not valid base64") from exc
+            if not raw or len(raw) % 2:
+                raise ValueError(f"reference_clips[{index}].pcm16 must contain 16-bit PCM samples")
+            waveform = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+            embeddings.append(self.core.embed_reference(waveform, sample_rate=clip.sample_rate))
+        return blend_reference_embeddings(
+            embeddings, [clip.weight for clip in options.reference_clips]
+        )
 
     def iter_chunks(self, text: str, options: WebUIOptions) -> Iterator[np.ndarray]:
         """Yield float32 waveform chunks (speech + silence) segment by segment."""
@@ -194,13 +261,28 @@ class WebUISynthesizer:
         self.core.sessions.close()
 
 
-class WebUIModelManager:
-    """Own the active model and lazily switch between base and fine-tuned models.
+class QueueFullError(RuntimeError):
+    """Raised when the waiting queue has reached its configured limit."""
 
-    Only one synthesizer (one set of generator sessions) stays in memory so
-    switching models does not multiply memory usage. Requests are serialized
-    by an internal lock because the active sessions may be replaced between
-    them.
+
+@dataclass(eq=False)
+class _Job:
+    info: ModelInfo
+    key: tuple[str, str]
+    event: threading.Event = field(default_factory=threading.Event)
+    synthesizer: WebUISynthesizer | None = None
+    error: Exception | None = None
+
+
+class WebUIModelManager:
+    """Own resident models and a bounded, parallel request queue.
+
+    * At most ``workers`` requests run concurrently.
+    * At most ``resident_models`` models stay loaded; idle models are evicted LRU.
+    * When several models have waiting requests, the model with the most pending
+      requests runs first (ties prefer an already resident model, then the
+      earliest arrival), so a model's queue drains before switching models.
+    * At most ``max_queue`` requests may wait; further requests raise QueueFullError.
     """
 
     def __init__(
@@ -209,14 +291,32 @@ class WebUIModelManager:
         model_dir: str | Path | None = None,
         finetuned_dir: str | Path | None = None,
         default_model: str | None = None,
+        workers: int = DEFAULT_WORKERS,
+        resident_models: int = DEFAULT_RESIDENT_MODELS,
+        max_queue: int = DEFAULT_MAX_QUEUE,
     ) -> None:
+        if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+            raise ValueError(f"workers must be an integer between 1 and {MAX_WORKERS}, got {workers!r}")
+        if type(resident_models) is not int or not 1 <= resident_models <= MAX_RESIDENT_MODELS:
+            raise ValueError(
+                f"resident_models must be an integer between 1 and {MAX_RESIDENT_MODELS}, "
+                f"got {resident_models!r}"
+            )
+        if type(max_queue) is not int or max_queue < 1:
+            raise ValueError(f"max_queue must be a positive integer, got {max_queue!r}")
         self.base_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else DEFAULT_MODEL_DIR
         self.finetuned_dir = (
             Path(finetuned_dir).expanduser().resolve() if finetuned_dir is not None else FINETUNED_DIR
         )
-        self._guard = threading.RLock()
-        self._synthesizer: WebUISynthesizer | None = None
-        self._active: ModelInfo | None = None
+        self.workers = workers
+        self.resident_models = resident_models
+        self.max_queue = max_queue
+        self._lock = threading.RLock()
+        self._waiting: deque[_Job] = deque()
+        self._models: OrderedDict[tuple[str, str], WebUISynthesizer] = OrderedDict()
+        self._running_by_model: dict[tuple[str, str], int] = {}
+        self._running = 0
+        self._last_used_id: str | None = None
         initial = resolve_model(default_model, finetuned_dir=self.finetuned_dir, base_dir=self.base_dir)
         self._default_id = initial.id
 
@@ -226,8 +326,18 @@ class WebUIModelManager:
 
     @property
     def active_id(self) -> str:
-        with self._guard:
-            return self._active.id if self._active is not None else self._default_id
+        with self._lock:
+            return self._last_used_id if self._last_used_id is not None else self._default_id
+
+    @property
+    def loaded_model_ids(self) -> list[str]:
+        with self._lock:
+            return [key[0] for key in self._models]
+
+    @property
+    def pending_count(self) -> int:
+        with self._lock:
+            return len(self._waiting)
 
     def _resolve(self, name: str | None = None) -> ModelInfo:
         target = name if name not in (None, "") else self._default_id
@@ -248,6 +358,8 @@ class WebUIModelManager:
         valid_ids = [entry.id for entry in discover_models(
             finetuned_dir=self.finetuned_dir, base_dir=self.base_dir,
         ) if entry.valid]
+        with self._lock:
+            loaded = [key[0] for key in self._models]
         return {
             "model": info.id,
             "display_name": info.display_name,
@@ -259,26 +371,92 @@ class WebUIModelManager:
             "notice": reference_notice(info.reference_audio_supported),
             "finetuned_dir": str(self.finetuned_dir),
             "available_models": valid_ids,
+            "workers": self.workers,
+            "resident_models": self.resident_models,
+            "max_queue": self.max_queue,
+            "loaded_models": loaded,
         }
+
+    def _fail_waiting_locked(self, key: tuple[str, str], error: Exception) -> None:
+        remaining: deque[_Job] = deque()
+        for job in self._waiting:
+            if job.key == key:
+                job.error = error
+                job.event.set()
+            else:
+                remaining.append(job)
+        self._waiting = remaining
+
+    def _dispatch_locked(self) -> None:
+        """Admit waiting jobs into free worker slots while respecting residency and priority."""
+        while self._running < self.workers and self._waiting:
+            counts = Counter(job.key for job in self._waiting)
+            first_index: dict[tuple[str, str], int] = {}
+            for index, job in enumerate(self._waiting):
+                first_index.setdefault(job.key, index)
+            target = min(
+                counts,
+                key=lambda key: (
+                    -counts[key],
+                    0 if key in self._models else 1,
+                    first_index[key],
+                ),
+            )
+            if target not in self._models:
+                if len(self._models) >= self.resident_models:
+                    idle = [key for key in self._models if self._running_by_model.get(key, 0) == 0]
+                    if not idle:
+                        return
+                    without_waiting = [key for key in idle if counts.get(key, 0) == 0]
+                    evicted_key = (without_waiting or idle)[0]
+                    evicted = self._models.pop(evicted_key)
+                    self._running_by_model.pop(evicted_key, None)
+                    evicted.close()
+                    del evicted
+                    gc.collect()
+                try:
+                    synthesizer = WebUISynthesizer(target[1])
+                except Exception as exc:  # model failed to load: fail its queued jobs, keep serving others
+                    self._fail_waiting_locked(target, exc)
+                    continue
+                self._models[target] = synthesizer
+            else:
+                self._models.move_to_end(target)
+            job = next(job for job in self._waiting if job.key == target)
+            self._waiting.remove(job)
+            self._running += 1
+            self._running_by_model[target] = self._running_by_model.get(target, 0) + 1
+            job.synthesizer = self._models[target]
+            self._last_used_id = target[0]
+            job.event.set()
 
     @contextmanager
     def use(self, name: str | None = None) -> Iterator[tuple[str, WebUISynthesizer]]:
-        """Yield the synthesizer for a model, switching and loading it if needed."""
-        with self._guard:
-            info = self._resolve(name)
-            if (
-                self._synthesizer is None
-                or self._active is None
-                or self._active.id != info.id
-                or self._active.path != info.path
-            ):
-                previous = self._synthesizer
-                self._synthesizer = None
-                self._active = None
-                if previous is not None:
-                    previous.close()
-                    del previous
-                    gc.collect()
-                self._synthesizer = WebUISynthesizer(info.path)
-                self._active = info
-            yield self._active.id, self._synthesizer
+        """Queue a request for a model and yield its synthesizer once admitted."""
+        info = self._resolve(name)
+        key = (info.id, str(info.path))
+        job = _Job(info=info, key=key)
+        with self._lock:
+            if len(self._waiting) >= self.max_queue:
+                raise QueueFullError(
+                    f"Queue is full ({self.max_queue} waiting requests); please retry later"
+                )
+            self._waiting.append(job)
+            self._dispatch_locked()
+        job.event.wait()
+        if job.error is not None:
+            raise job.error
+        synthesizer = job.synthesizer
+        if synthesizer is None:
+            raise RuntimeError("Request was not scheduled")
+        try:
+            yield info.id, synthesizer
+        finally:
+            with self._lock:
+                self._running -= 1
+                remaining = self._running_by_model.get(key, 1) - 1
+                if remaining > 0:
+                    self._running_by_model[key] = remaining
+                else:
+                    self._running_by_model.pop(key, None)
+                self._dispatch_locked()

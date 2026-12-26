@@ -54,7 +54,7 @@ finetuned/
   python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好" --model my_voice -o workspace/out.wav
   ```
   `--model base` 或省略为默认基础模型；`--model-dir` 可直接指定任意导出目录。
-- **WebUI**：页面「模型」下拉框自动列出基础模型和所有校验通过的微调模型；切换后下次合成生效，服务端同一时间只保留一个已加载模型。`GET /api/models` 可查看完整列表、无效目录原因与元数据。
+- **WebUI**：页面「模型」下拉框自动列出基础模型和所有校验通过的微调模型；切换后下次合成生效，服务端按 `--resident-models` 常驻模型（默认 2，超出时按 LRU 驱逐空闲模型），同一模型请求可并行（受 `--workers` 限制）。`GET /api/models` 可查看完整列表、无效目录原因与元数据。
 
 ## 校验
 

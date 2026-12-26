@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +11,44 @@ import numpy as np
 from .audio import read_wav, resample
 
 MAX_REFERENCE_SECONDS = 30.0
+
+
+def normalize_reference_weights(count: int, weights: Sequence[float] | None = None) -> list[float]:
+    """Validate per-clip reference weights and normalize them to sum to one."""
+    if count < 1:
+        raise ValueError("Expected at least one reference audio clip")
+    if weights is None:
+        return [1.0 / count] * count
+    values = [float(weight) for weight in weights]
+    if len(values) != count:
+        raise ValueError(f"Expected {count} reference weights (one per clip), got {len(values)}")
+    if any(not math.isfinite(weight) or weight < 0 for weight in values):
+        raise ValueError("Reference weights must be finite and nonnegative")
+    total = sum(values)
+    if total <= 0:
+        raise ValueError("Reference weights must have a positive sum")
+    return [weight / total for weight in values]
+
+
+def blend_reference_embeddings(
+    embeddings: Sequence[np.ndarray],
+    weights: Sequence[float] | None = None,
+) -> np.ndarray:
+    """Return the normalized weighted sum of [1, channels, 1] reference embeddings."""
+    items = [np.asarray(embedding, dtype=np.float32) for embedding in embeddings]
+    normalized = normalize_reference_weights(len(items), weights)
+    reference = items[0]
+    if reference.ndim != 3 or reference.shape[0] != 1 or reference.shape[2] != 1:
+        raise ValueError(f"Reference embeddings must have shape (1, channels, 1), got {reference.shape}")
+    result = np.zeros(reference.shape, dtype=np.float32)
+    for embedding, weight in zip(items, normalized, strict=True):
+        if embedding.shape != reference.shape:
+            raise ValueError(
+                f"Reference embedding shapes differ: {embedding.shape} vs {reference.shape}"
+            )
+        if weight > 0:
+            result += embedding * np.float32(weight)
+    return result
 
 
 def log_linear_spectrogram(waveform: np.ndarray, audio_config: dict) -> np.ndarray:

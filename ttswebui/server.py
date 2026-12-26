@@ -18,7 +18,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ttscore import FINETUNED_DIR
 from ttswebui.engine import (
+    DEFAULT_MAX_QUEUE,
+    DEFAULT_RESIDENT_MODELS,
+    DEFAULT_WORKERS,
+    MAX_REQUEST_BYTES,
+    MAX_RESIDENT_MODELS,
+    MAX_WORKERS,
     REFERENCES_DIR,
+    QueueFullError,
     WebUIModelManager,
     WebUIOptions,
     list_reference_files,
@@ -26,7 +33,6 @@ from ttswebui.engine import (
 )
 
 INDEX_PATH = Path(__file__).resolve().parent / "index.html"
-MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 
 class WebUIHandler(BaseHTTPRequestHandler):
@@ -126,6 +132,12 @@ class WebUIHandler(BaseHTTPRequestHandler):
                     self._handle_full(synthesizer, model_id, text, options)
                 else:
                     self._handle_stream(synthesizer, model_id, text, options)
+        except QueueFullError as exc:
+            message = str(exc)
+            if self.path == "/api/stream":
+                self._send_json({"type": "error", "message": message}, status=429)
+            else:
+                self._send_json({"error": message}, status=429)
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
             message = str(exc)
             if self.path == "/api/stream":
@@ -200,9 +212,17 @@ def create_server(
     *,
     finetuned_dir: str | Path | None = None,
     default_model: str | None = None,
+    workers: int = DEFAULT_WORKERS,
+    resident_models: int = DEFAULT_RESIDENT_MODELS,
+    max_queue: int = DEFAULT_MAX_QUEUE,
 ) -> ThreadingHTTPServer:
     manager = WebUIModelManager(
-        model_dir=model_dir, finetuned_dir=finetuned_dir, default_model=default_model
+        model_dir=model_dir,
+        finetuned_dir=finetuned_dir,
+        default_model=default_model,
+        workers=workers,
+        resident_models=resident_models,
+        max_queue=max_queue,
     )
     handler = type("BoundWebUIHandler", (WebUIHandler,), {"manager": manager})
     return ThreadingHTTPServer((host, port), handler)
@@ -218,15 +238,34 @@ def main(argv=None) -> int:
         help="Folder containing fine-tuned model subfolders (default: finetuned/)",
     )
     parser.add_argument("--model", default=None, help="Initial model ID/display name ('base' or a fine-tuned folder)")
+    parser.add_argument(
+        "--workers", type=int, default=DEFAULT_WORKERS,
+        help=f"Maximum concurrent synthesis requests (1..{MAX_WORKERS}, default {DEFAULT_WORKERS})",
+    )
+    parser.add_argument(
+        "--resident-models", type=int, default=DEFAULT_RESIDENT_MODELS,
+        help=(
+            f"Maximum models kept loaded in memory (1..{MAX_RESIDENT_MODELS}, "
+            f"default {DEFAULT_RESIDENT_MODELS})"
+        ),
+    )
+    parser.add_argument(
+        "--max-queue", type=int, default=DEFAULT_MAX_QUEUE,
+        help=f"Maximum waiting requests before returning HTTP 429 (default {DEFAULT_MAX_QUEUE})",
+    )
     args = parser.parse_args(argv)
     try:
         server = create_server(
             args.host, args.port, args.model_dir,
             finetuned_dir=args.finetuned_dir, default_model=args.model,
+            workers=args.workers, resident_models=args.resident_models, max_queue=args.max_queue,
         )
     except ValueError as exc:
         raise SystemExit(f"Cannot start WebUI: {exc}") from exc
-    print(f"WebUI listening on http://{args.host}:{args.port}")
+    print(
+        f"WebUI listening on http://{args.host}:{args.port} "
+        f"(workers={args.workers}, resident_models={args.resident_models}, max_queue={args.max_queue})"
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

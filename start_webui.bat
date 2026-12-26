@@ -11,6 +11,8 @@ set "PYTHONUTF8=1"
 set "HOST=127.0.0.1"
 set "PORT=18080"
 if not "%~1"=="" set "PORT=%~1"
+set "WORKERS=2"
+if not "%~2"=="" set "WORKERS=%~2"
 set "PYTHON=%~dp0python-3.13.10-embed-amd64\python.exe"
 
 if not exist "%PYTHON%" (
@@ -21,10 +23,10 @@ if not exist "%PYTHON%" (
 )
 
 echo BertVITS2pp WebUI
-echo   URL: http://%HOST%:%PORT%/
+echo   URL: http://%HOST%:%PORT%/ (workers=%WORKERS%)
 echo   Press Ctrl+C to stop. Close this window to stop the server.
 echo.
-"%PYTHON%" -X utf8 "ttswebui\server.py" --host %HOST% --port %PORT%
+"%PYTHON%" -X utf8 "ttswebui\server.py" --host %HOST% --port %PORT% --workers %WORKERS%
 set "result=%errorlevel%"
 if not "%result%"=="0" pause
 popd

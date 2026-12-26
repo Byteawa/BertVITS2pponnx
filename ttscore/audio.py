@@ -13,11 +13,15 @@ import numpy as np
 def read_wav(source: str | Path | bytes, *, target_rate: int | None = None) -> tuple[np.ndarray, int]:
     """Read a PCM WAV as mono float32 (samples,) and its sample rate."""
     stream = BytesIO(source) if isinstance(source, bytes) else Path(source)
-    with wave.open(stream if isinstance(source, bytes) else str(stream), "rb") as wav:
-        rate = wav.getframerate()
-        channels = wav.getnchannels()
-        width = wav.getsampwidth()
-        frames = wav.readframes(wav.getnframes())
+    try:
+        with wave.open(stream if isinstance(source, bytes) else str(stream), "rb") as wav:
+            rate = wav.getframerate()
+            channels = wav.getnchannels()
+            width = wav.getsampwidth()
+            frames = wav.readframes(wav.getnframes())
+    except (wave.Error, EOFError) as exc:
+        label = "<bytes>" if isinstance(source, bytes) else str(stream)
+        raise ValueError(f"Unsupported or invalid WAV file: {label} ({exc})") from exc
     raw = frames
     if width == 1:
         samples = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
