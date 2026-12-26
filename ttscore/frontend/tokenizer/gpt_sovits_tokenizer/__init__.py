@@ -7,6 +7,7 @@ from .language import (
 from .language_model import (
     LanguageModelError,
     download_language_model,
+    lightweight_model_path,
     model_status,
     resolve_model_path,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "LanguageSegment",
     "OfflineLanguageDetector",
     "download_language_model",
+    "lightweight_model_path",
     "model_status",
     "resolve_model_path",
     "SYMBOL_TO_ID",

@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--allow-unverified-language-model",
         action="store_true",
-        help="Use the language model even when its SHA-256 does not match (warning only)",
+        help="Use the language model even when its SHA-256 does not match (default: warn and fall back to lightweight lid.176.ftz)",
     )
     parser.add_argument(
         "--finetuned-dir", default=str(FINETUNED_DIR),

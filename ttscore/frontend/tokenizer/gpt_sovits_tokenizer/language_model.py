@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from functools import lru_cache
+from functools import cache, lru_cache
 from hashlib import sha256
 from http.client import HTTPException
 from pathlib import Path
@@ -49,37 +49,61 @@ def model_status(path: str | Path = DEFAULT_LANGUAGE_MODEL_PATH) -> str:
     return "ok" if digest == LANGUAGE_MODEL_SHA256 else "mismatch"
 
 
+@cache
+def lightweight_model_path() -> Path:
+    """Return the lightweight lid.176.ftz model bundled with fast_langdetect."""
+    import fast_langdetect
+
+    path = Path(fast_langdetect.__file__).parent / "resources" / "lid.176.ftz"
+    if not path.is_file():
+        raise LanguageModelError(f"Lightweight language identification model not found: {path}")
+    return path.resolve()
+
+
 def resolve_model_path(
     path: str | Path | None = None,
     *,
     allow_unverified: bool = False,
 ) -> Path:
-    """Return the verified full model path, refusing missing or corrupted files."""
+    """Return the verified full model, or warn and fall back to the lightweight model."""
     target = Path(path if path is not None else DEFAULT_LANGUAGE_MODEL_PATH).expanduser().resolve()
     digest = file_sha256(target)
     if digest is None:
-        raise LanguageModelError(
+        fallback = lightweight_model_path()
+        warnings.warn(
             f"Language identification model not found: {target}. "
-            "Automatic language detection requires the full lid.176.bin; run "
-            "`python ttscli/main.py --download-language-model` to download it, "
-            "or place the file at that path."
+            f"Falling back to the lightweight model {fallback} (accuracy may be lower). "
+            "Run `python ttscli/main.py --download-language-model` to download and verify "
+            "the full lid.176.bin, or place the file at that path.",
+            RuntimeWarning,
+            stacklevel=2,
         )
+        return fallback
     if digest == LANGUAGE_MODEL_SHA256:
         return target
-    if not allow_unverified:
-        raise LanguageModelError(
+    if allow_unverified:
+        warnings.warn(
             f"Language identification model SHA-256 mismatch: {target} "
-            f"(expected {LANGUAGE_MODEL_SHA256}, got {digest}). The file was not used; "
-            "re-download it or pass --allow-unverified-language-model to force it."
+            f"(expected {LANGUAGE_MODEL_SHA256}, got {digest}); "
+            "using it because --allow-unverified-language-model was requested.",
+            RuntimeWarning,
+            stacklevel=2,
         )
+        return target
+    fallback = lightweight_model_path()
+    if target == fallback:
+        return target
     warnings.warn(
         f"Language identification model SHA-256 mismatch: {target} "
-        f"(expected {LANGUAGE_MODEL_SHA256}, got {digest}); "
-        "using it because --allow-unverified-language-model was requested.",
+        f"(expected {LANGUAGE_MODEL_SHA256}, got {digest}). The file was not used; "
+        f"falling back to the lightweight model {fallback} (accuracy may be lower). "
+        "Run `python ttscli/main.py --download-language-model` to download and verify "
+        "the full lid.176.bin, or pass --allow-unverified-language-model to force using "
+        "this file.",
         RuntimeWarning,
         stacklevel=2,
     )
-    return target
+    return fallback
 
 
 def download_language_model(

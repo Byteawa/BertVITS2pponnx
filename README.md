@@ -28,12 +28,12 @@ python-3.13.10-embed-amd64/python.exe -m pip install -r requirements.txt
 
 #### 语言识别模型（`auto` 模式）
 
-完整版 fastText 语言检测模型 `lid.176.bin`（约 125 MB）超过 GitHub 单文件 100 MB 限制，**不纳入 git 仓库**（已在 `.gitignore` 中忽略，下载临时文件 `lid.176.bin.part` 同样忽略）。`language=auto` 需要该文件位于 `ttscore/frontend/tokenizer/gpt_sovits_tokenizer/resources/fast_langdetect/lid.176.bin`，预期 SHA-256 为 `7e69ec5451bc261cc7844e49e4792a85d7f09c06789ec800fc4a44aec362764e`（来源 `https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin`）。**程序不会自动联网下载，也不会回退到轻量版 `lid.176.ftz`**：
+完整版 fastText 语言检测模型 `lid.176.bin`（约 125 MB）超过 GitHub 单文件 100 MB 限制，**不纳入 git 仓库**（已在 `.gitignore` 中忽略，下载临时文件 `lid.176.bin.part` 同样忽略）。`language=auto` 需要该文件位于 `ttscore/frontend/tokenizer/gpt_sovits_tokenizer/resources/fast_langdetect/lid.176.bin`，预期 SHA-256 为 `7e69ec5451bc261cc7844e49e4792a85d7f09c06789ec800fc4a44aec362764e`（来源 `https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin`）。**程序不会自动联网下载**；`language=auto` 时按以下顺序处理：
 
-1. **文件存在且 SHA-256 一致**：直接使用；
-2. **文件不存在**：立即报错（CLI 打印错误并以非零退出码结束，WebUI 返回 400 并以红色错误提示显示原因），不发起任何下载；
-3. **SHA-256 不一致**：输出警告并拒绝使用该文件；如确认文件可信，可显式传入 CLI 参数 `--allow-unverified-language-model` 强制使用（此时仅输出 `RuntimeWarning` 警告后继续）。
-4. `chinese` / `english` / `japanese` / `korean` 等显式语言模式不需要该模型。
+1. **文件存在且 SHA-256 一致**：直接使用完整版 `lid.176.bin`；
+2. **文件不存在**：输出警告（`RuntimeWarning`，提示下载参数 `--download-language-model`）并回退到 `fast_langdetect` 随包附带的轻量版 `lid.176.ftz`（约 0.9 MB，识别效果略差），CLI 正常继续合成、不产生任何下载文件；
+3. **SHA-256 不一致**：输出警告（同样提示下载参数），默认不使用该文件并回退到轻量版 `lid.176.ftz`；如确认文件可信，可显式传入 CLI 参数 `--allow-unverified-language-model` 强制使用原文件（此时仅输出 `RuntimeWarning` 警告后继续）。
+4. `chinese` / `english` / `japanese` / `korean` 等显式语言模式不需要该模型，也不会回退或告警。
 
 下载只能通过显式命令触发（不会在合成流程中自动发生）：
 
@@ -197,7 +197,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | `--dictionary` | — | 可选自定义词典 JSONL；省略时使用内置词典 |
 | `--list-models` | 关 | 打印基础模型与 `finetuned/` 下所有微调模型的状态（含无效目录及原因）后退出 |
 | `--download-language-model` | 关 | 显式下载 `language=auto` 所需的完整版 `lid.176.bin` 并做 SHA-256 校验；已存在且校验通过时直接提示，不重复下载；不需要 `text` / `--features` |
-| `--allow-unverified-language-model` | 关 | `language=auto` 时即使 `lid.176.bin` 的 SHA-256 不匹配也强制使用（先输出警告）；默认不匹配会拒绝使用并报错 |
+| `--allow-unverified-language-model` | 关 | `language=auto` 时即使 `lid.176.bin` 的 SHA-256 不匹配也强制使用原文件（先输出警告）；默认不匹配时发出警告并回退到轻量版 `lid.176.ftz` |
 | `--model` | `base` | 选择已注册模型：`base` 或 `finetuned/` 下的文件夹名 / `display_name`；与 `--model-dir` 互斥 |
 | `--model-dir` | — | 直接指定导出的模型目录（与 `--model` 互斥）；两者都不给时使用基础 `models/` |
 | `--finetuned-dir` | `finetuned/` | 微调模型父目录（每个子目录一个模型） |
@@ -219,7 +219,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 3. 文本与输出：文本按 `--language` 送入前端，按 `--max-chars` 硬上限切分（句末/逗号处插对应停顿）；逐段合成完成后拼接并一次性写入 `-o` 指定文件（默认 `workspace/output.wav`）；`--features` 模式不使用切分、停顿与语言选项。
 4. 随机性：默认固定 `--seed 20261225`，同一输入、模型和参数输出逐样本可复现。
 5. 错误处理：缺少输入、模型无效、权重数量/取值非法、非 WAV 参考音频、`--max-chars` 或停顿越界等都会打印错误信息并以非零退出码结束（argparse 参数形式错误为退出码 2）。
-6. 语言识别模型：仅 `language=auto` 需要完整版 `lid.176.bin`；缺失时直接报错不下载，SHA-256 不匹配时默认拒绝使用（可加 `--allow-unverified-language-model` 强制使用）；需要下载时手动执行 `--download-language-model`。
+6. 语言识别模型：仅 `language=auto` 需要完整版 `lid.176.bin`；缺失时发出警告（提示 `--download-language-model`）并回退到轻量版 `lid.176.ftz` 继续合成，SHA-256 不匹配时同样警告并回退（可加 `--allow-unverified-language-model` 强制使用原文件）；程序不会自动下载，需要完整版时手动执行 `--download-language-model`。
 
 ## HTTP 接口
 
@@ -317,7 +317,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 - **逐段前端**：CLI 多段文本（`--max-chars 10`）全量输出与内部逐段前端改动前基线、以及移除流式前的全量输出 md5 一致。
 - **无头 Edge + CDP（队列交互）**：初始三个列表均为空态且提示显示并行上限 2；点击 `合成` 后按钮禁用为「合成中…」而 `加入队列` 仍可点击；合成中连续添加两个任务后为「合成中 2（前台 + 1 个后台）/ 排队中 1」；点击排队行 `取消` 后该任务不再出现且未进入已完成列表；第一批完成后「已完成 2」，指标含模型与 RTF，下载名为 `synthesis_1.wav`；继续添加 3 个后台任务得到「合成中 2 / 排队中 1」，全部完成后进入「已完成」；点击已完成行后上方预览显示波形（画布有实际绘制像素）、指标与播放按钮，切换行后指标/时间刷新，点击播放后时间从 `00:00.0` 前进到 `00:00.3` 且按钮变「暂停」，再点暂停恢复；每行有 `下载`（blob URL、`synthesis_<id>.wav`）与 `删除`；删除非选中行不影响当前预览；删除当前选中行会自动切换到下一个已完成任务；删光后预览隐藏并回到空态；空文本点击 `加入队列` 显示红色错误提示且不入队；`node --check` 与 `compileall` 通过；浅/深色截图核对三列表布局与波形预览。
 - **仅保留全量合成（移除流式）**：页面已无合成方式下拉框与 SSE/流式播放代码；`合成` 与 `加入队列` 均只请求 `/api/synthesize`，3 个队列任务实际只产生 3 次 `/api/synthesize`；`POST /api/stream` 返回 404；`ttswebui` 不再包含 `iter_chunks`。CLI 的 `--stream` 与 `StreamingWavWriter` 一并移除，`ttscli` 只保留全量合成写入 WAV（`--stream` 参数不再识别，argparse 报错退出码 2）。
-- **语言识别模型改为显式下载与校验**：移除后台自动下载与 `lid.176.ftz` 回退；`language=auto` 时文件缺失报错退出（不产生任何 `.part` 下载文件，显式 `--language chinese` 仍正常合成）；替换为内容不符文件时报 `SHA-256 mismatch` 并拒绝使用，加 `--allow-unverified-language-model` 后仅输出 `RuntimeWarning`；`--download-language-model` 在文件已校验通过时直接提示并退出 0，下载函数用本地 `file://` 源验证了成功写入、错误哈希报错且不留下 `.part` / 目标文件；恢复真实模型后 `model_status() == ok`。
+- **语言识别模型改为显式下载与校验（保留警告回退）**：移除后台自动下载；`language=auto` 时文件缺失输出 `RuntimeWarning`（含 `falling back`、`--download-language-model`）并回退 `fast_langdetect` 随包轻量版 `lid.176.ftz`，CLI 退出码 0 且正常产出 WAV、不产生 `.part` 文件；文件 SHA-256 不匹配同样警告（含 `SHA-256 mismatch` 与下载参数）并回退轻量版；加 `--allow-unverified-language-model` 时仅输出警告并返回原文件路径。显式 `--language chinese` 不受影响；`--download-language-model` 在文件已校验通过时直接提示并退出 0，下载函数用本地 `file://` 源验证了成功写入、错误哈希报错且不留下 `.part` / 目标文件；恢复真实模型后 `model_status() == ok`。
 - **波形重绘与任务区左右分栏**：修复结果卡片初始隐藏时波形画布按 0 尺寸初始化为 1×1、之后只点已完成行时被拉伸模糊的问题（`WaveformView.ensureSize()` 在每次绘制/尺寸变化时按可见 CSS 尺寸与 DPR 重建画布）；画布高度由 96px 调为 56px，峰值桶由 10ms 加密到 2ms，竖条改为 2px 宽 + 2px 间隔并保留圆角/高亮进度/游标。任务卡片改名「合成任务」，左栏「已完成」、右栏上「合成中」下「排队中」（窄屏上下堆叠），按钮改名「加入队列」；无头 Edge 实测仅用队列完成 3 个任务后点击已完成行：画布 742×56、细竖条像素左右半均 >4000、点击中点左半变高亮且时间跳到 00:02.1，浅色主题重绘正常，窄屏堆叠无横向溢出；截图核对深浅色效果。
 
 ## 已知限制
