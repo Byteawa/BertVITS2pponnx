@@ -3,12 +3,14 @@
 The original TextFrontend pools hidden_states[-3] (not the final layer), so the
 exported graph must return the exact same layer to preserve synthesis timbre.
 
-Run with the OLD project's Python from the old repo root:
+Run with the OLD project's Python (has torch/transformers/onnx/onnxruntime):
   runtime/python/python.exe bertVITS2pponnx/exporter/export_bert.py
+See README.md / README.zh-CN.md in this folder for the full workflow.
 """
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +20,17 @@ import onnx
 import onnxruntime as ort
 from transformers import AutoModel
 
-OLD_ROOT = Path("E:/AIengine/BertVITS2pp")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _env import (  # noqa: E402
+    DEFAULT_BERT_DIR,
+    ONNX_ROOT,
+    add_old_root_argument,
+    pre_parse_old_root,
+    require_dir,
+    resolve_old_root,
+)
+
+OLD_ROOT = resolve_old_root(pre_parse_old_root())
 
 
 class BertHiddenState(nn.Module):
@@ -35,12 +47,17 @@ class BertHiddenState(nn.Module):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default=str(OLD_ROOT / "pretrained/ModernBERT-CJE-large"))
-    parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "models/bert.onnx"))
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_old_root_argument(parser)
+    parser.add_argument("--model", default=str(OLD_ROOT / DEFAULT_BERT_DIR), help="Local ModernBERT-CJE-large directory")
+    parser.add_argument("--out", default=str(ONNX_ROOT / "models/bert.onnx"), help="Output path for bert.onnx")
     args = parser.parse_args()
 
-    model = AutoModel.from_pretrained(args.model, local_files_only=True).eval()
+    model_dir = require_dir(
+        args.model, "ModernBERT model",
+        "Download it with: hf download KdaiP/ModernBERT-CJE-large --local-dir pretrained/ModernBERT-CJE-large",
+    )
+    model = AutoModel.from_pretrained(str(model_dir), local_files_only=True).eval()
     out_path = Path(args.out)
     out_dir = out_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)

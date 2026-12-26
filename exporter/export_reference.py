@@ -4,8 +4,9 @@ The exported graph takes log-magnitude linear spectrogram features [B, T, 1025]
 and a validity mask [B, T], and returns the [B, 512, 1] speaker conditioning
 embedding expected by enc_p / dp / flow / dec.
 
-Run with the OLD project's Python from the old repo root:
+Run with the OLD project's Python (has torch/onnx/onnxruntime):
   runtime/python/python.exe bertVITS2pponnx/exporter/export_reference.py
+See README.md / README.zh-CN.md in this folder for the full workflow.
 """
 
 import argparse
@@ -20,7 +21,17 @@ from torch import nn
 import onnx
 import onnxruntime as ort
 
-OLD_ROOT = Path("E:/AIengine/BertVITS2pp")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _env import (  # noqa: E402
+    DEFAULT_CHECKPOINT,
+    ONNX_ROOT,
+    add_old_root_argument,
+    pre_parse_old_root,
+    require_file,
+    resolve_old_root,
+)
+
+OLD_ROOT = resolve_old_root(pre_parse_old_root())
 sys.path.insert(0, str(OLD_ROOT))
 
 from models.model import VITSModel  # noqa: E402
@@ -71,16 +82,23 @@ class ReferenceEncoderExport(nn.Module):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--checkpoint", default=str(OLD_ROOT / "pretrained/BertVITS2pp/checkpoint.pt"))
-    parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "models/reference_encoder.onnx"))
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_old_root_argument(parser)
+    parser.add_argument("--checkpoint", default=str(OLD_ROOT / DEFAULT_CHECKPOINT), help="Inference or training checkpoint (.pt)")
+    parser.add_argument("--out", default=str(ONNX_ROOT / "models/reference_encoder.onnx"), help="Output ONNX path")
     args = parser.parse_args()
 
+    checkpoint = require_file(
+        args.checkpoint, "Checkpoint",
+        "Download pretrained/BertVITS2pp/checkpoint.pt from Hugging Face or pass --checkpoint <path>.",
+    )
     torch.nn.RMSNorm.forward = _rms_norm_forward
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    state = torch.load(args.checkpoint, map_location="cpu", weights_only=True, mmap=True)
+    state = torch.load(str(checkpoint), map_location="cpu", weights_only=True, mmap=True)
+    if "generator" not in state or "model_config" not in state:
+        raise SystemExit(f"Not a BertVITS2pp checkpoint (missing generator/model_config): {checkpoint}")
     cfg = model_config_from_dict(state["model_config"])
     model = VITSModel(cfg)
     prepare_inference_model(model, state["generator"])

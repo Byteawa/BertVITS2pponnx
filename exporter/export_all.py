@@ -1,17 +1,17 @@
 """Export BertVITS2pp generator shards to ONNX and verify numerical parity.
 
-Run with the OLD project's Python (has torch), from the old repo root:
+Run with the OLD project's Python (has torch/onnx/onnxruntime), from any cwd:
   E:/AIengine/BertVITS2pp/runtime/python/python.exe \
       E:/AIengine/BertVITS2pp/bertVITS2pponnx/exporter/export_all.py \
       --checkpoint E:/AIengine/BertVITS2pp/pretrained/BertVITS2pp/checkpoint.pt \
       --out E:/AIengine/BertVITS2pp/bertVITS2pponnx/models
 
 The exported runtime needs only numpy + onnxruntime (no torch).
+See README.md / README.zh-CN.md in this folder for the full workflow.
 """
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -20,7 +20,17 @@ import torch
 import onnx
 import onnxruntime as ort
 
-OLD_ROOT = Path("E:/AIengine/BertVITS2pp")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _env import (  # noqa: E402
+    DEFAULT_CHECKPOINT,
+    ONNX_ROOT,
+    add_old_root_argument,
+    pre_parse_old_root,
+    require_file,
+    resolve_old_root,
+)
+
+OLD_ROOT = resolve_old_root(pre_parse_old_root())
 sys.path.insert(0, str(OLD_ROOT))
 
 from models.model import VITSModel, alignment_from_durations  # noqa: E402
@@ -136,17 +146,24 @@ def parity(name, ref, got, atol=1e-4):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--checkpoint", default=str(OLD_ROOT / "pretrained/BertVITS2pp/checkpoint.pt"))
-    parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "models"))
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_old_root_argument(parser)
+    parser.add_argument("--checkpoint", default=str(OLD_ROOT / DEFAULT_CHECKPOINT), help="Inference or training checkpoint (.pt)")
+    parser.add_argument("--out", default=str(ONNX_ROOT / "models"), help="Output directory for ONNX shards and configs")
     args = parser.parse_args()
 
+    checkpoint = require_file(
+        args.checkpoint, "Checkpoint",
+        "Download pretrained/BertVITS2pp/checkpoint.pt from Hugging Face or pass --checkpoint <path>.",
+    )
     torch.nn.RMSNorm.forward = _rms_norm_forward
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print("Loading checkpoint:", args.checkpoint)
-    state = torch.load(args.checkpoint, map_location="cpu", weights_only=True, mmap=True)
+    print("Loading checkpoint:", checkpoint)
+    state = torch.load(str(checkpoint), map_location="cpu", weights_only=True, mmap=True)
+    if "generator" not in state or "model_config" not in state or "audio_config" not in state:
+        raise SystemExit(f"Not a BertVITS2pp checkpoint (missing generator/model_config/audio_config): {checkpoint}")
     cfg = model_config_from_dict(state["model_config"])
     model = VITSModel(cfg)
     prepare_inference_model(model, state["generator"])

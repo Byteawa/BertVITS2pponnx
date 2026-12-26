@@ -1,29 +1,55 @@
 """Compare the pure-numpy frontend with the original torch TextFrontend.
 
-Run with the OLD project's Python from the old repo root:
+Run with the OLD project's Python (has torch/transformers/onnxruntime):
   runtime/python/python.exe bertVITS2pponnx/exporter/verify_frontend.py
+See README.md / README.zh-CN.md in this folder for the full workflow.
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
 import numpy as np
 import torch
 
-OLD_ROOT = Path("E:/AIengine/BertVITS2pp")
-NEW_ROOT = OLD_ROOT / "bertVITS2pponnx"
-sys.path.insert(0, str(OLD_ROOT))
-sys.path.insert(0, str(NEW_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _env import (  # noqa: E402
+    DEFAULT_BERT_DIR,
+    ONNX_ROOT,
+    add_old_root_argument,
+    pre_parse_old_root,
+    require_dir,
+    require_file,
+    resolve_old_root,
+)
 
-from wrappers.frontend import TextFrontend as OldTextFrontend
-from ttscore.frontend.text import TextFrontend as NewTextFrontend
+OLD_ROOT = resolve_old_root(pre_parse_old_root())
+if str(ONNX_ROOT) not in sys.path:
+    sys.path.insert(0, str(ONNX_ROOT))
+
+from wrappers.frontend import TextFrontend as OldTextFrontend  # noqa: E402
+from ttscore.frontend.text import TextFrontend as NewTextFrontend  # noqa: E402
 
 
 def main():
-    old = OldTextFrontend(str(OLD_ROOT / "pretrained/ModernBERT-CJE-large"), "cpu")
-    new = NewTextFrontend(NEW_ROOT / "models")
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_old_root_argument(parser)
+    parser.add_argument("--bert-dir", default=str(OLD_ROOT / DEFAULT_BERT_DIR), help="Old ModernBERT-CJE-large directory")
+    parser.add_argument("--model-dir", default=str(ONNX_ROOT / "models"), help="Exported ONNX models directory")
+    args = parser.parse_args()
+
+    bert_dir = require_dir(
+        args.bert_dir, "ModernBERT model",
+        "Download it with: hf download KdaiP/ModernBERT-CJE-large --local-dir pretrained/ModernBERT-CJE-large",
+    )
+    model_dir = Path(args.model_dir)
+    for name in ("bert.onnx", "bert_tokenizer.json", "bert_config.json"):
+        require_file(model_dir / name, "Frontend model file", "Run export_bert.py first or pass --model-dir.")
+
+    old = OldTextFrontend(str(bert_dir), "cpu")
+    new = NewTextFrontend(model_dir)
     texts = [
         "你好，欢迎使用语音合成。",
         "今天天气不错，我们去公园散步吧！",

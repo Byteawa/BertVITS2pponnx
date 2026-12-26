@@ -3,27 +3,39 @@
 Both sides receive identical frontend rows and an identical numpy noise stream,
 isolating the synthesis orchestration (splitting, repeat_interleave, pauses).
 
-Run with the OLD project's Python from the old repo root:
+Run with the OLD project's Python (has torch/onnxruntime):
   runtime/python/python.exe bertVITS2pponnx/exporter/verify_service.py
+  runtime/python/python.exe bertVITS2pponnx/exporter/verify_service.py --write-wavs
+See README.md / README.zh-CN.md in this folder for the full workflow.
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
 import numpy as np
 import torch
 
-OLD_ROOT = Path("E:/AIengine/BertVITS2pp")
-NEW_ROOT = OLD_ROOT / "bertVITS2pponnx"
-sys.path.insert(0, str(OLD_ROOT))
-sys.path.insert(0, str(NEW_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _env import (  # noqa: E402
+    DEFAULT_CHECKPOINT,
+    ONNX_ROOT,
+    add_old_root_argument,
+    pre_parse_old_root,
+    require_file,
+    resolve_old_root,
+)
 
-from wrappers.inference import BertVITS2ppInference
-from ttscli.engine import CLISynthesizer
-from ttscore import SynthOptions
-from ttscore.audio import write_wav
+OLD_ROOT = resolve_old_root(pre_parse_old_root())
+if str(ONNX_ROOT) not in sys.path:
+    sys.path.insert(0, str(ONNX_ROOT))
+
+from wrappers.inference import BertVITS2ppInference  # noqa: E402
+from ttscli.engine import CLISynthesizer  # noqa: E402
+from ttscore import SynthOptions  # noqa: E402
+from ttscore.audio import write_wav  # noqa: E402
 
 
 class _SharedFrontend:
@@ -44,10 +56,25 @@ class _SharedFrontend:
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_old_root_argument(parser)
+    parser.add_argument("--checkpoint", default=str(OLD_ROOT / DEFAULT_CHECKPOINT))
+    parser.add_argument("--model-dir", default=str(ONNX_ROOT / "models"))
+    parser.add_argument("--write-wavs", action="store_true", help="Also write reference_old.wav/reference_new.wav under workspace/")
+    args = parser.parse_args()
+
+    checkpoint = require_file(
+        args.checkpoint, "Checkpoint",
+        "Download pretrained/BertVITS2pp/checkpoint.pt or pass --checkpoint <path>.",
+    )
+    model_dir = Path(args.model_dir)
+    for shard in ("enc_p", "dp", "flow", "dec"):
+        require_file(model_dir / f"{shard}.onnx", "ONNX shard", "Run export_all.py first or pass --model-dir.")
+
     text = "你好，欢迎使用语音合成。今天天气不错！"
     options = SynthOptions()
-    old = BertVITS2ppInference(str(OLD_ROOT / "pretrained/BertVITS2pp/checkpoint.pt"), device="cpu")
-    new = CLISynthesizer(NEW_ROOT / "models")
+    old = BertVITS2ppInference(str(checkpoint), device="cpu")
+    new = CLISynthesizer(model_dir)
 
     rows = old.frontend.encode_batch([text], ["chinese"])
     old.frontend = _SharedFrontend(rows, as_torch=True)
@@ -80,8 +107,9 @@ def main():
     assert np.array_equal(got, again), "fixed seed did not reproduce identical waveform"
     print("[OK] service reproducibility: bitwise identical")
 
-    if "--write-wavs" in sys.argv:
-        out = NEW_ROOT / "workspace"
+    if args.write_wavs:
+        out = ONNX_ROOT / "workspace"
+        out.mkdir(parents=True, exist_ok=True)
         write_wav(out / "reference_old.wav", ref, rate)
         write_wav(out / "reference_new.wav", got, rate)
         print("[OK] wrote workspace/reference_old.wav and reference_new.wav for A/B listening")
