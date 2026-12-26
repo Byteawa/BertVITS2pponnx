@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ttscore import FINETUNED_DIR
 from ttswebui.engine import (
     DEFAULT_MAX_QUEUE,
+    MAX_QUEUE,
     DEFAULT_RESIDENT_MODELS,
     DEFAULT_WORKERS,
     MAX_REQUEST_BYTES,
@@ -251,7 +252,10 @@ def main(argv=None) -> int:
     )
     parser.add_argument(
         "--max-queue", type=int, default=DEFAULT_MAX_QUEUE,
-        help=f"Maximum waiting requests before returning HTTP 429 (default {DEFAULT_MAX_QUEUE})",
+        help=(
+            f"Maximum waiting requests before returning HTTP 429 "
+            f"(1..{MAX_QUEUE}, default {DEFAULT_MAX_QUEUE})"
+        ),
     )
     args = parser.parse_args(argv)
     try:

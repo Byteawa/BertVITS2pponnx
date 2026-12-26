@@ -36,10 +36,11 @@ REFERENCE_AUDIO_SUFFIXES = (".wav",)
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
 
 DEFAULT_WORKERS = 2
-MAX_WORKERS = 4
+MAX_WORKERS = 8
 DEFAULT_RESIDENT_MODELS = 2
 MAX_RESIDENT_MODELS = 8
-DEFAULT_MAX_QUEUE = 16
+DEFAULT_MAX_QUEUE = 32
+MAX_QUEUE = 255
 
 REFERENCE_AUDIO_NOTICE = "当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。"
 REFERENCE_AUDIO_READY_NOTICE = (
@@ -302,8 +303,10 @@ class WebUIModelManager:
                 f"resident_models must be an integer between 1 and {MAX_RESIDENT_MODELS}, "
                 f"got {resident_models!r}"
             )
-        if type(max_queue) is not int or max_queue < 1:
-            raise ValueError(f"max_queue must be a positive integer, got {max_queue!r}")
+        if type(max_queue) is not int or not 1 <= max_queue <= MAX_QUEUE:
+            raise ValueError(
+                f"max_queue must be an integer between 1 and {MAX_QUEUE}, got {max_queue!r}"
+            )
         self.base_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else DEFAULT_MODEL_DIR
         self.finetuned_dir = (
             Path(finetuned_dir).expanduser().resolve() if finetuned_dir is not None else FINETUNED_DIR

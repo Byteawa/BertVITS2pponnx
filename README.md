@@ -1,6 +1,6 @@
 # BertVITS2pp · ONNX Runtime 推理
 
-父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 服务端带有限队列与并行调度（默认并行 2，常驻模型 2）。
+父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 服务端带有限队列与并行调度（默认并行 2，常驻模型 2，等待队列上限 32）。
 
 | 目录 | 内容 |
 |---|---|
@@ -9,7 +9,7 @@
 | `ttscore/` | 纯推理核心：会话管理、模型注册与校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、流式写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）；请求队列与并行调度（`--workers` / `--resident-models` / `--max-queue`） |
-| `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、并行数 2，可选第 1/2 参数分别覆盖） |
+| `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、并行数 2、队列上限 32，可选第 1/2/3 参数分别覆盖） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `references/` | 本地参考音频目录（仅 WAV）：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框添加 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
@@ -89,12 +89,13 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py "你好" --model my_voice -
 
 ### 3. WebUI
 
-直接双击 `start_webui.bat`（默认以并行数 2 启动；可选第 1 参数为端口，默认 `18080`；可选第 2 参数为并行数。若端口也被占用，可换一个端口）：
+直接双击 `start_webui.bat`（默认以并行数 2、等待队列上限 32 启动；可选第 1 参数为端口，默认 `18080`；可选第 2 参数为并行数；可选第 3 参数为等待队列上限。若端口也被占用，可换一个端口）：
 
 ```bat
 start_webui.bat
 start_webui.bat 18081
 start_webui.bat 18080 3
+start_webui.bat 18080 4 64
 ```
 
 > 默认不用 `8080`：若浏览器以前访问过 `http://127.0.0.1:8080` 上的其他 WebUI（如 llama.cpp），其 Service Worker 会从缓存拦截该源，导致看到旧界面并不断请求 `/props`、`/tools` 等接口。可在浏览器开发者工具「应用 → 存储」中清除该源的站点数据，或直接使用脚本默认的 `18080`；另外本服务对未知路径的 404 响应会带 `Clear-Site-Data`，浏览器的旧 Service Worker 在下一次请求后会被自动清理并重载。
@@ -103,16 +104,16 @@ start_webui.bat 18080 3
 
 ```bash
 python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080 \
-  --workers 2 --resident-models 2 --max-queue 16
+  --workers 2 --resident-models 2 --max-queue 32
 ```
 
 **并发与队列（启动参数）**
 
 | 参数 | 默认 | 允许范围 | 说明 |
 |---|---|---|---|
-| `--workers` | `2` | `1..4` | 同时处理的合成请求数；超出范围拒绝启动 |
+| `--workers` | `2` | `1..8` | 同时处理的合成请求数（执行槽位）；超出范围拒绝启动 |
 | `--resident-models` | `2` | `1..8` | 同时常驻内存的模型数；超出范围拒绝启动 |
-| `--max-queue` | `16` | ≥1 | 等待队列上限（不含正在处理的 `workers` 个）；满时立即返回 HTTP 429 |
+| `--max-queue` | `32` | `1..255` | 等待队列上限（不含正在处理的 `workers` 个）；超出范围拒绝启动，满时立即返回 HTTP 429 |
 
 - 每个合成请求先校验模型并进入先进先出等待队列；有空闲处理槽位时按模型调度开始执行。
 - 同一模型的请求可在多个槽位并行处理（最多 `--workers` 个）；流式与全量请求都会占用一个槽位直到响应结束。
@@ -274,7 +275,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 - **CLI**：单段参考输出 == 同文件双段等权（`1 1`）== 权重 `1 0`；第二段单段输出 == 权重 `0 1`；`7 3` 混合输出与两段单段均不同；`--stream` 与全量输出逐字节一致；权重数量不匹配、缺 `--reference-audio`、负数/全零权重、非 WAV 输入均以非零退出码并给出明确错误信息（`Unsupported or invalid WAV file: ...`）。
 - **WebUI / HTTP**：`reference_clips` 单段、双段同文件等权、权重 `1 0` / `0 1` 与对应单段输出逐字节一致；旧单段字段 `reference_pcm16` 与 `reference_clips` 单段等价；`7 3` 混合声纹与手算 `0.7*e_a + 0.3*e_b` 最大误差 `0.0`；`/api/stream` 拼接 PCM == `/api/synthesize` WAV 的 PCM 部分；负权重/全零权重/非法 base64/缺 `pcm16` 返回 400；超过 30 秒的参考段被拒绝；`/api/references` 与 `/api/reference` 只接受 `.wav`（临时 `.mp3` 不列出且 404，`../README.md` 等 404）。
-- **队列与并发**（假合成器单测 + 真实 HTTP）：`--workers 2` 同模型两请求可同时在途；`--workers 1 --max-queue 1` 时第 3 个并发请求返回 429（全量 JSON 与流式 NDJSON 错误体均验证）；`--resident-models 1` 下按待处理数优先的实测顺序为 `A1 → B1 → B2 → A2`，模型加载顺序 `A → B → A`；`--resident-models 2` 允许两个不同模型请求同时运行；`--workers 0/5`、`--resident-models 0/9`、`--max-queue 0` 均以退出码 1 拒绝启动（`--workers abc` argparse 退出码 2）。
+- **队列与并发**（假合成器单测 + 真实 HTTP）：`--workers 2` 同模型两请求可同时在途；`--workers 1 --max-queue 1` 时第 3 个并发请求返回 429（全量 JSON 与流式 NDJSON 错误体均验证）；`--resident-models 1` 下按待处理数优先的实测顺序为 `A1 → B1 → B2 → A2`，模型加载顺序 `A → B → A`；`--resident-models 2` 允许两个不同模型请求同时运行；`--workers 0/9`、`--resident-models 0/9`、`--max-queue 0/256` 均以退出码 1 拒绝启动（`--workers abc` argparse 退出码 2）；`start_webui.bat` 默认传 `--workers 2 --max-queue 32`。
 - **无头 Edge + CDP（WebUI）**：文件选择框 `multiple` 且 `accept=".wav,audio/wav"`；references 下拉框只列 `.wav`；逐个添加两段 WAV 后列表显示名称/时长/权重输入并提示总时长；权重 `7 3` 时请求体 `reference_clips` 为两段 44.1k PCM16 base64（`legacyFields=false`）；全零权重在页面提示且不发起合成；`7 3` 流式合成成功并显示 RTF 与模型标签；单段「移除」与「清空」后请求不再携带参考字段；`node --check` 通过。
 - **WebUI 改版（扁平风格 + 主题切换）**：全部原元素 ID 保留；卡片 1px 描边、8px 圆角、无阴影；主题分段控件切换 `system / light / dark` 时 `--bg/--panel/--accent` 与波形画布颜色（`--wave-*`）同步变化并写入 `localStorage`，刷新后保持；`system` 模式下随 `prefers-color-scheme` 实时切换且不写死 `data-theme`，显式 `light`/`dark` 覆盖系统偏好；底部状态栏显示 `/api/health` 的并行数/常驻模型数/队列上限，连接失败显示「服务未连接」；流式完成后的服务端提示为中性信息样式，合成错误为红色错误样式；字数统计、`Ctrl+Enter` 合成、参数「重置」、720px 窄屏单列无横向溢出均验证通过；浅/深色界面截图核对。
 
@@ -285,7 +286,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 - 声码器与 BERT 均为 FP32；量化 / FP16 尚未启用。
 - `tokenizers` 必须 `<1`（见上）。
 - 微调模型需与基础模型架构兼容（`bert_channels` 与基础 BERT `hidden_size` 一致；采样率等以各自 `audio_config.json` 为准）；本轮未提供从微调 checkpoint 导出/打包到 `finetuned/` 的脚本。
-- WebUI 并发上限为 `--workers 1..4`、常驻模型上限为 `--resident-models 1..8`，超出范围拒绝启动；多个不同模型同时请求时需要切换模型，只能等当前在途请求全部结束后才切换/加载，即使仍有空闲并行槽位；模型加载期间持有调度锁，新请求入队会短暂等待；队列只限制等待中的请求（不含在途请求），满则 429，暂无排队超时或请求取消机制；常驻模型越多内存占用越高。
+- WebUI 执行并发上限为 `--workers 1..8`、常驻模型上限为 `--resident-models 1..8`、等待队列上限为 `--max-queue 1..255`，超出范围拒绝启动；多个不同模型同时请求时需要切换模型，只能等当前在途请求全部结束后才切换/加载，即使仍有空闲并行槽位；模型加载期间持有调度锁，新请求入队会短暂等待；队列只限制等待中的请求（不含在途请求），满则 429，暂无排队超时或请求取消机制；常驻模型越多内存占用越高。
 
 ## 许可
 

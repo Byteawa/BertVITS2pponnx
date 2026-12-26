@@ -13,6 +13,8 @@ set "PORT=18080"
 if not "%~1"=="" set "PORT=%~1"
 set "WORKERS=2"
 if not "%~2"=="" set "WORKERS=%~2"
+set "MAX_QUEUE=32"
+if not "%~3"=="" set "MAX_QUEUE=%~3"
 set "PYTHON=%~dp0python-3.13.10-embed-amd64\python.exe"
 
 if not exist "%PYTHON%" (
@@ -23,10 +25,10 @@ if not exist "%PYTHON%" (
 )
 
 echo BertVITS2pp WebUI
-echo   URL: http://%HOST%:%PORT%/ (workers=%WORKERS%)
+echo   URL: http://%HOST%:%PORT%/ (workers=%WORKERS%, max-queue=%MAX_QUEUE%)
 echo   Press Ctrl+C to stop. Close this window to stop the server.
 echo.
-"%PYTHON%" -X utf8 "ttswebui\server.py" --host %HOST% --port %PORT% --workers %WORKERS%
+"%PYTHON%" -X utf8 "ttswebui\server.py" --host %HOST% --port %PORT% --workers %WORKERS% --max-queue %MAX_QUEUE%
 set "result=%errorlevel%"
 if not "%result%"=="0" pause
 popd
