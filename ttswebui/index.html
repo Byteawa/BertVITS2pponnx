@@ -365,7 +365,7 @@
       <section class="card queue-card" id="queue-card">
         <div class="card-title">
           <span class="grow">合成任务</span>
-          <span class="hint" id="queue-hint">并行上限读取中…</span>
+          <span class="hint" id="queue-hint">同时推理数读取中…</span>
         </div>
         <div class="queue-grid">
           <div class="queue-panel">
@@ -472,9 +472,9 @@
     <span class="item"><span class="dot" id="status-dot"></span><span id="status">就绪</span></span>
     <span class="grow"></span>
     <span class="item"><span class="dot" id="health-dot"></span><span id="health-state">连接中…</span></span>
-    <span class="item">并行 <b id="health-workers">-</b></span>
+    <span class="item">并发 <b id="health-concurrency">-</b></span>
     <span class="item">常驻模型 <b id="health-resident">-</b></span>
-    <span class="item">队列上限 <b id="health-queue">-</b></span>
+    <span class="item">同时推理 <b id="health-workers">-</b></span>
   </div>
 </footer>
 
@@ -1450,10 +1450,10 @@ async function loadModels() {
 fetch('/api/health').then(r => r.json()).then(info => {
   $('max-chars').max = String(info.max_segment_chars);
   if (Number.isInteger(info.workers) && info.workers >= 1) clientWorkers = info.workers;
-  $('queue-hint').textContent = `本页并行上限 ${clientWorkers} 个（来自服务 --workers）`;
-  $('health-workers').textContent = String(info.workers ?? '-');
+  $('queue-hint').textContent = `本页同时推理 ${clientWorkers} 个（来自服务 --workers，超出自动排队）`;
+  $('health-concurrency').textContent = String(info.concurrency ?? '-');
   $('health-resident').textContent = String(info.resident_models ?? '-');
-  $('health-queue').textContent = String(info.max_queue ?? '-');
+  $('health-workers').textContent = String(info.workers ?? '-');
   $('health-state').textContent = '服务正常';
   $('health-dot').className = 'dot ok';
   showLanguageModelWarning(info);
@@ -1463,7 +1463,7 @@ fetch('/api/health').then(r => r.json()).then(info => {
 }).catch(() => {
   $('health-state').textContent = '服务未连接';
   $('health-dot').className = 'dot bad';
-  $('queue-hint').textContent = `本页并行上限 ${clientWorkers} 个（服务未连接）`;
+  $('queue-hint').textContent = `本页同时推理 ${clientWorkers} 个（服务未连接）`;
   loadModels();
 });
 

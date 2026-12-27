@@ -23,15 +23,15 @@ from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
     model_status,
 )
 from ttswebui.engine import (
-    DEFAULT_MAX_QUEUE,
-    MAX_QUEUE,
+    DEFAULT_CONCURRENCY,
     DEFAULT_RESIDENT_MODELS,
     DEFAULT_WORKERS,
+    MAX_CONCURRENCY,
     MAX_REQUEST_BYTES,
     MAX_RESIDENT_MODELS,
     MAX_WORKERS,
     REFERENCES_DIR,
-    QueueFullError,
+    ConcurrencyFullError,
     WebUIModelManager,
     WebUIOptions,
     list_reference_files,
@@ -182,7 +182,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             requested = payload.get("model")
             with self.manager.use(requested) as (model_id, synthesizer):
                 self._handle_synthesize(synthesizer, model_id, text, options)
-        except QueueFullError as exc:
+        except ConcurrencyFullError as exc:
             self._send_json({"error": str(exc)}, status=429)
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
             self._send_json({"error": str(exc)}, status=400)
@@ -220,7 +220,7 @@ def create_server(
     default_model: str | None = None,
     workers: int = DEFAULT_WORKERS,
     resident_models: int = DEFAULT_RESIDENT_MODELS,
-    max_queue: int = DEFAULT_MAX_QUEUE,
+    concurrency: int = DEFAULT_CONCURRENCY,
 ) -> ThreadingHTTPServer:
     manager = WebUIModelManager(
         model_dir=model_dir,
@@ -228,7 +228,7 @@ def create_server(
         default_model=default_model,
         workers=workers,
         resident_models=resident_models,
-        max_queue=max_queue,
+        concurrency=concurrency,
     )
     handler = type("BoundWebUIHandler", (WebUIHandler,), {"manager": manager})
     return ThreadingHTTPServer((host, port), handler)
@@ -246,7 +246,7 @@ def main(argv=None) -> int:
     parser.add_argument("--model", default=None, help="Initial model ID/display name ('base' or a fine-tuned folder)")
     parser.add_argument(
         "--workers", type=int, default=DEFAULT_WORKERS,
-        help=f"Maximum concurrent synthesis requests (1..{MAX_WORKERS}, default {DEFAULT_WORKERS})",
+        help=f"Maximum simultaneous inference requests (1..{MAX_WORKERS}, default {DEFAULT_WORKERS})",
     )
     parser.add_argument(
         "--resident-models", type=int, default=DEFAULT_RESIDENT_MODELS,
@@ -256,10 +256,10 @@ def main(argv=None) -> int:
         ),
     )
     parser.add_argument(
-        "--max-queue", type=int, default=DEFAULT_MAX_QUEUE,
+        "--concurrency", type=int, default=DEFAULT_CONCURRENCY,
         help=(
-            f"Maximum waiting requests before returning HTTP 429 "
-            f"(1..{MAX_QUEUE}, default {DEFAULT_MAX_QUEUE})"
+            f"Maximum concurrent requests including auto-queued ones "
+            f"(1..{MAX_CONCURRENCY}, must be >= workers, default {DEFAULT_CONCURRENCY})"
         ),
     )
     args = parser.parse_args(argv)
@@ -270,7 +270,7 @@ def main(argv=None) -> int:
         server = create_server(
             args.host, args.port, args.model_dir,
             finetuned_dir=args.finetuned_dir, default_model=args.model,
-            workers=args.workers, resident_models=args.resident_models, max_queue=args.max_queue,
+            workers=args.workers, resident_models=args.resident_models, concurrency=args.concurrency,
         )
     except ValueError as exc:
         raise SystemExit(f"Cannot start WebUI: {exc}") from exc
@@ -278,7 +278,7 @@ def main(argv=None) -> int:
     report_model_integrity(verify_base_onnx(manager.base_dir))
     print(
         f"WebUI listening on http://{args.host}:{args.port} "
-        f"(workers={args.workers}, resident_models={args.resident_models}, max_queue={args.max_queue})",
+        f"(concurrency={args.concurrency}, workers={args.workers}, resident_models={args.resident_models})",
         flush=True,
     )
     try:

@@ -44,8 +44,8 @@ DEFAULT_WORKERS = 2
 MAX_WORKERS = 8
 DEFAULT_RESIDENT_MODELS = 2
 MAX_RESIDENT_MODELS = 8
-DEFAULT_MAX_QUEUE = 32
-MAX_QUEUE = 255
+DEFAULT_CONCURRENCY = 32
+MAX_CONCURRENCY = 255
 
 REFERENCE_AUDIO_NOTICE = "当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。"
 REFERENCE_AUDIO_READY_NOTICE = (
@@ -260,8 +260,8 @@ class WebUISynthesizer:
         self.core.sessions.close()
 
 
-class QueueFullError(RuntimeError):
-    """Raised when the waiting queue has reached its configured limit."""
+class ConcurrencyFullError(RuntimeError):
+    """Raised when the total in-flight requests have reached the concurrency limit."""
 
 
 @dataclass(eq=False)
@@ -274,14 +274,17 @@ class _Job:
 
 
 class WebUIModelManager:
-    """Own resident models and a bounded, parallel request queue.
+    """Own resident models and bounded concurrent synthesis with automatic queueing.
 
-    * At most ``workers`` requests run concurrently.
+    * At most ``concurrency`` requests are accepted at once (running + waiting).
+    * At most ``workers`` of them perform inference simultaneously; whenever
+      ``concurrency > workers``, the remaining requests wait automatically until
+      an inference slot frees up.
     * At most ``resident_models`` models stay loaded; idle models are evicted LRU.
     * When several models have waiting requests, the model with the most pending
       requests runs first (ties prefer an already resident model, then the
       earliest arrival), so a model's queue drains before switching models.
-    * At most ``max_queue`` requests may wait; further requests raise QueueFullError.
+    * Requests beyond ``concurrency`` raise ConcurrencyFullError.
     """
 
     def __init__(
@@ -292,7 +295,7 @@ class WebUIModelManager:
         default_model: str | None = None,
         workers: int = DEFAULT_WORKERS,
         resident_models: int = DEFAULT_RESIDENT_MODELS,
-        max_queue: int = DEFAULT_MAX_QUEUE,
+        concurrency: int = DEFAULT_CONCURRENCY,
     ) -> None:
         if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
             raise ValueError(f"workers must be an integer between 1 and {MAX_WORKERS}, got {workers!r}")
@@ -301,9 +304,13 @@ class WebUIModelManager:
                 f"resident_models must be an integer between 1 and {MAX_RESIDENT_MODELS}, "
                 f"got {resident_models!r}"
             )
-        if type(max_queue) is not int or not 1 <= max_queue <= MAX_QUEUE:
+        if type(concurrency) is not int or not 1 <= concurrency <= MAX_CONCURRENCY:
             raise ValueError(
-                f"max_queue must be an integer between 1 and {MAX_QUEUE}, got {max_queue!r}"
+                f"concurrency must be an integer between 1 and {MAX_CONCURRENCY}, got {concurrency!r}"
+            )
+        if concurrency < workers:
+            raise ValueError(
+                f"concurrency ({concurrency}) must be >= workers ({workers})"
             )
         self.base_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else DEFAULT_MODEL_DIR
         self.finetuned_dir = (
@@ -311,7 +318,7 @@ class WebUIModelManager:
         )
         self.workers = workers
         self.resident_models = resident_models
-        self.max_queue = max_queue
+        self.concurrency = concurrency
         self._lock = threading.RLock()
         self._waiting: deque[_Job] = deque()
         self._models: OrderedDict[tuple[str, str], WebUISynthesizer] = OrderedDict()
@@ -378,9 +385,9 @@ class WebUIModelManager:
             "notice": reference_notice(info.reference_audio_supported),
             "finetuned_dir": str(self.finetuned_dir),
             "available_models": valid_ids,
+            "concurrency": self.concurrency,
             "workers": self.workers,
             "resident_models": self.resident_models,
-            "max_queue": self.max_queue,
             "loaded_models": loaded,
             "language_model": {
                 "path": str(DEFAULT_LANGUAGE_MODEL_PATH),
@@ -449,9 +456,9 @@ class WebUIModelManager:
         key = (info.id, str(info.path))
         job = _Job(info=info, key=key)
         with self._lock:
-            if len(self._waiting) >= self.max_queue:
-                raise QueueFullError(
-                    f"Queue is full ({self.max_queue} waiting requests); please retry later"
+            if self._running + len(self._waiting) >= self.concurrency:
+                raise ConcurrencyFullError(
+                    f"Concurrency limit reached ({self.concurrency} requests); please retry later"
                 )
             self._waiting.append(job)
             self._dispatch_locked()

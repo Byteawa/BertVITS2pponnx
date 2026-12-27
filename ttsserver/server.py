@@ -25,11 +25,11 @@ from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (  # noqa: E402
 )
 from ttscore.integrity import verify_base_onnx  # noqa: E402
 from ttswebui.engine import (  # noqa: E402
-    DEFAULT_MAX_QUEUE,
+    DEFAULT_CONCURRENCY,
     DEFAULT_RESIDENT_MODELS,
     DEFAULT_WORKERS,
     MAX_REQUEST_BYTES,
-    QueueFullError,
+    ConcurrencyFullError,
     ReferenceClip,
     WebUIModelManager,
     WebUIOptions,
@@ -249,8 +249,8 @@ class SpeechHandler(BaseHTTPRequestHandler):
             raise ApiError(f"Not Found: {method} {path}", status=404, code="not_found")
         except ApiError as exc:
             self._fail(exc)
-        except QueueFullError as exc:
-            self._fail(ApiError(str(exc), status=429, code="queue_full"))
+        except ConcurrencyFullError as exc:
+            self._fail(ApiError(str(exc), status=429, code="concurrency_full"))
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             self._fail(ApiError(f"Internal server error: {exc}", status=500, code="internal_error"))
@@ -271,7 +271,7 @@ def build_service(args: argparse.Namespace) -> SpeechService:
         default_model=args.default_model or None,
         workers=args.workers,
         resident_models=args.resident_models,
-        max_queue=args.max_queue,
+        concurrency=args.concurrency,
     )
     return SpeechService(
         manager,
@@ -311,10 +311,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--speaker", default="0", help="Speaker ID or name bound to voice 'alloy' (default 0)")
     parser.add_argument("--language", default="auto", help="Default language or 'auto' (default auto)")
     parser.add_argument("--exclude-languages", nargs="*", default=(), help="Languages excluded in auto mode")
-    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help=f"Parallel workers (default {DEFAULT_WORKERS})")
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS,
+                        help=f"Maximum simultaneous inference requests (default {DEFAULT_WORKERS})")
     parser.add_argument("--resident-models", type=int, default=DEFAULT_RESIDENT_MODELS,
                         help=f"Resident models (default {DEFAULT_RESIDENT_MODELS})")
-    parser.add_argument("--max-queue", type=int, default=DEFAULT_MAX_QUEUE, help=f"Waiting queue size (default {DEFAULT_MAX_QUEUE})")
+    parser.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY,
+                        help=f"Maximum concurrent requests including auto-queued ones (must be >= workers, default {DEFAULT_CONCURRENCY})")
     parser.add_argument("--ffmpeg", default=None, help="Optional ffmpeg executable for mp3/opus/aac/flac")
     args = parser.parse_args(argv)
 
@@ -331,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"[API] Serving http://{args.host}:{args.port}/v1 "
         f"(default_model={service.manager.default_id}, speaker={service.default_voice}, "
-        f"language={service.language}, workers={args.workers}, max_queue={args.max_queue})",
+        f"language={service.language}, concurrency={args.concurrency}, workers={args.workers})",
         flush=True,
     )
     print(f"[API] response_format: {formats}; api_key={'set' if service.api_key else 'disabled'}", flush=True)

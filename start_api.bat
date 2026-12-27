@@ -15,8 +15,8 @@ set "API_KEY="
 if not "%~2"=="" set "API_KEY=%~2"
 set "WORKERS=2"
 if not "%~3"=="" set "WORKERS=%~3"
-set "MAX_QUEUE=32"
-if not "%~4"=="" set "MAX_QUEUE=%~4"
+set "CONCURRENCY=32"
+if not "%~4"=="" set "CONCURRENCY=%~4"
 set "PYTHON=%~dp0python-3.13.10-embed-amd64\python.exe"
 
 if not exist "%PYTHON%" (
@@ -27,10 +27,10 @@ if not exist "%PYTHON%" (
 )
 
 echo BertVITS2pp OpenAI-compatible TTS API
-echo   URL: http://%HOST%:%PORT%/v1 (workers=%WORKERS%, max-queue=%MAX_QUEUE%)
+echo   URL: http://%HOST%:%PORT%/v1 (concurrency=%CONCURRENCY%, workers=%WORKERS%)
 echo   Press Ctrl+C to stop. Close this window to stop the server.
 echo.
-"%PYTHON%" -X utf8 -m ttsserver --host %HOST% --port %PORT% --workers %WORKERS% --max-queue %MAX_QUEUE% --api-key "%API_KEY%"
+"%PYTHON%" -X utf8 -m ttsserver --host %HOST% --port %PORT% --workers %WORKERS% --concurrency %CONCURRENCY% --api-key "%API_KEY%"
 set "result=%errorlevel%"
 if not "%result%"=="0" pause
 popd
