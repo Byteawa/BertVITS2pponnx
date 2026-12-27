@@ -276,9 +276,16 @@ def main(argv=None) -> int:
         raise SystemExit(f"Cannot start WebUI: {exc}") from exc
     manager = server.RequestHandlerClass.manager
     report_model_integrity(verify_base_onnx(manager.base_dir))
+    try:
+        warmup_seconds = manager.warmup()
+    except Exception as exc:
+        _write_red_stderr(f"[WebUI] ONNX 预热失败，服务未启动：{exc}")
+        server.server_close()
+        return 1
     print(
         f"WebUI listening on http://{args.host}:{args.port} "
-        f"(concurrency={args.concurrency}, workers={args.workers}, resident_models={args.resident_models})",
+        f"(concurrency={args.concurrency}, workers={args.workers}, "
+        f"resident_models={args.resident_models}, warmup={warmup_seconds:.2f}s)",
         flush=True,
     )
     try:

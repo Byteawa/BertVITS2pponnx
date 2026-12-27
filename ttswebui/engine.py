@@ -6,6 +6,7 @@ import base64
 import binascii
 import gc
 import threading
+import time
 from collections import Counter, OrderedDict, deque
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -46,6 +47,8 @@ DEFAULT_RESIDENT_MODELS = 2
 MAX_RESIDENT_MODELS = 8
 DEFAULT_CONCURRENCY = 2
 MAX_CONCURRENCY = 255
+WARMUP_TEXT = "你好"
+WARMUP_REFERENCE_SECONDS = 0.5
 
 REFERENCE_AUDIO_NOTICE = "当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。"
 REFERENCE_AUDIO_READY_NOTICE = (
@@ -479,3 +482,21 @@ class WebUIModelManager:
                 else:
                     self._running_by_model.pop(key, None)
                 self._dispatch_locked()
+
+    def warmup(self, name: str | None = None) -> float:
+        """Run one short inference on the default model to initialize ONNX sessions.
+
+        Uses the same scheduling path as real requests so the model becomes
+        resident before the server starts accepting traffic. Returns elapsed seconds.
+        """
+        started = time.perf_counter()
+        options = WebUIOptions(speaker=0, language="chinese", seed=DEFAULT_SEED)
+        with self.use(name) as (_, synthesizer):
+            synthesizer.synthesize(WARMUP_TEXT, options)
+            if synthesizer.reference_audio_supported:
+                rate = synthesizer.core.config.sample_rate
+                samples = int(rate * WARMUP_REFERENCE_SECONDS)
+                t = np.arange(samples, dtype=np.float32) / rate
+                tone = (0.1 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+                synthesizer.core.embed_reference(tone, sample_rate=rate)
+        return time.perf_counter() - started

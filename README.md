@@ -151,6 +151,7 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 - 多个模型同时有待处理请求时，优先调度**待处理请求数最多**的模型（并列时优先已常驻模型，其次先到者），尽量把该模型的当前队列跑完再换模型；`--resident-models 1` 即单模型批量切换模式。
 - 常驻模型缓存按 LRU 管理：需要加载未常驻模型而缓存已满时，只驱逐当前**没有在途请求**的空闲模型（优先驱逐没有等待请求者），不会打断正在推理的请求；若常驻模型全部在途，请求排队等待。
 - 首次切换到某模型需要加载 ONNX 会话，排队请求的等待时间会包含模型加载时间；并发已满时 `POST /api/synthesize` 返回 `429 {"error": ...}`。
+- **启动预热**：服务在开始监听前会用默认模型内部跑一次短文本（`"你好"`）的完整前端+ONNX 推理，若模型支持还会用 0.5 秒合成音跑一次 `reference_encoder`，把默认模型加载进常驻缓存并初始化所有 ONNX 会话；启动日志会打印 `warmup=<秒数>`。预热失败则拒绝启动（打印红色错误）。
 
 打开 `http://127.0.0.1:18080`：顶栏为品牌与主题切换（跟随系统 / 浅色 / 深色，选择会记入本机 `localStorage`）；主区域为双栏扁平布局——左栏依次是合成文本（含字数统计、`加入队列` 与 `合成` 按钮，`Ctrl+Enter` 可直接合成）、参考音频克隆列表、结果预览卡片（播放按钮、56px 高细条波形、进度、指标、下载）与「合成任务」卡片（左右两栏：左侧「已完成」结果列表，右侧「合成中」与「排队中」；窄屏折叠为上下排列）；右栏是模型选择（含刷新按钮）、speaker / language、合成参数（带「重置」按钮）与「参数说明」卡片；底部状态栏显示合成状态与当前服务配置（并发数 / 常驻模型数 / 同时推理数）。整体配色与父项目 WebUI 一致（靛紫强调色、细描边、8px 圆角，无阴影扁平风格），窄屏自动折叠为单列。
 
@@ -286,7 +287,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 ## OpenAI 兼容 TTS 服务（`ttsserver/`）
 
-独立服务，兼容 [OpenAI Speech API](https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create)，可直接接入 SillyTavern / Open WebUI / EchoBot / OpenAI Python SDK 等客户端。与 WebUI 一样用标准库 `ThreadingHTTPServer`，复用同一套 `WebUIModelManager`（多模型常驻与 LRU 驱逐、同时推理 workers、有界并发与自动排队、ONNX 缺失拒绝启动 / 哈希不符红色警告继续、语言识别模型警告回退），不引入 FastAPI / uvicorn / PyAV。
+独立服务，兼容 [OpenAI Speech API](https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create)，可直接接入 SillyTavern / Open WebUI / EchoBot / OpenAI Python SDK 等客户端。与 WebUI 一样用标准库 `ThreadingHTTPServer`，复用同一套 `WebUIModelManager`（多模型常驻与 LRU 驱逐、同时推理 workers、有界并发与自动排队、启动前 ONNX 预热、ONNX 缺失拒绝启动 / 哈希不符红色警告继续、语言识别模型警告回退），不引入 FastAPI / uvicorn / PyAV。
 
 ### 启动
 
@@ -408,6 +409,7 @@ Path("speech.wav").write_bytes(speech.content)
 - **语言识别模型改为显式下载与校验（保留警告回退）**：移除后台自动下载；`language=auto` 时文件缺失输出 `RuntimeWarning`（含 `falling back`、`--download-language-model`）并回退 `fast_langdetect` 随包轻量版 `lid.176.ftz`，CLI 退出码 0 且正常产出 WAV、不产生 `.part` 文件；文件 SHA-256 不匹配同样警告（含 `SHA-256 mismatch` 与下载参数）并回退轻量版；加 `--allow-unverified-language-model` 时仅输出警告并返回原文件路径。显式 `--language chinese` 不受影响；`--download-language-model` 在文件已校验通过时直接提示并退出 0，下载函数用本地 `file://` 源验证了成功写入、错误哈希报错且不留下 `.part` / 目标文件；恢复真实模型后 `model_status() == ok`。
 - **ONNX 文件哈希校验**：`verify_base_onnx()` 对 6 个基础分片校验通过（约 0.8s，进程内按路径+mtime+size 缓存）；移动 `reference_encoder.onnx` 后 core 抛出 `FileNotFoundError`，CLI 退出码 1 且 stderr 列出 `reference_encoder.onnx` 缺失，WebUI 退出码 1 且 `Cannot start WebUI: Missing base ONNX shard(s)...` 拒绝启动、不监听端口；给该文件追加 1 字节后 `model_integrity.status == mismatch`，`inspect_model` 的 `valid` 仍为 `true` 并在 `warnings` 中给出哈希不符，CLI 合成退出码 0 并在 stderr 输出 `[CLI] Model ONNX SHA-256 mismatch (warning only, continuing)` 且不含 download / force 字样、正常产出 WAV；WebUI 启动终端输出 `[WebUI] 模型 ONNX 文件 SHA-256 校验失败（仅警告，继续使用）`（无下载提示），`/api/health` 返回 `mismatch` 与 `file/path/expected/actual`，无头 Edge 1600×900 页面顶部 `#model-integrity-warning` 显示红色提示条（含文件名、期望/实际哈希与「仅警告，服务继续使用这些文件」），`/api/models` 的 base `warnings` 同步列出；恢复原文件后 `status == ok`、页面提示隐藏。
 - **波形重绘与任务区左右分栏**：修复结果卡片初始隐藏时波形画布按 0 尺寸初始化为 1×1、之后只点已完成行时被拉伸模糊的问题（`WaveformView.ensureSize()` 在每次绘制/尺寸变化时按可见 CSS 尺寸与 DPR 重建画布）；画布高度由 96px 调为 56px，峰值桶由 10ms 加密到 2ms，竖条改为 2px 宽 + 2px 间隔并保留圆角/高亮进度/游标。任务卡片改名「合成任务」，左栏「已完成」、右栏上「合成中」下「排队中」（窄屏上下堆叠），按钮改名「加入队列」；无头 Edge 实测仅用队列完成 3 个任务后点击已完成行：画布 742×56、细竖条像素左右半均 >4000、点击中点左半变高亮且时间跳到 00:02.1，浅色主题重绘正常，窄屏堆叠无横向溢出；截图核对深浅色效果。
+- **启动 ONNX 预热**：真实启动 WebUI 与 API 服务时，监听前均完成一次内部短文本推理与 `reference_encoder` 预热（约 5.3~5.7s），启动日志含 `warmup=<秒数>`，WebUI `/api/health` 的 `loaded_models` 已包含 `base`（首个请求不再承担冷启动耗时）；模拟预热抛错时 WebUI 返回退出码 1 且不监听端口，红色提示「ONNX 预热失败，服务未启动」。
 - **OpenAI 兼容 `/v1` 服务（`ttsserver/`）**：内嵌 Python 启动真实服务验证 `GET /v1/models` 返回 `tts-1` + `base`；`POST /v1/audio/speech` 默认 `wav`（44.1k、固定种子两次逐字节一致）、`pcm`（24k s16le，时长与 WAV 一致）、`speed=1.6` 输出变短、`voice="base:0"` + `language=english` 正常；单段与 `[7,3]` 双段 base64 WAV `reference_audio` 均成功且输出不同于 speaker 合成；11 组非法请求（多余字段、空文本、越界 speed/stream_format、无 ffmpeg 时 mp3、未知模型/说话人、非法权重/参考音频）与未知路由、`/api/synthesize` 均返回 OpenAI 风格 400/404；`--api-key` 无/错 key 返回 401 `invalid_api_key`、正确 key 成功；`--workers 1 --concurrency 2` 三并发返回 `[200, 200, 429 concurrency_full]`（第 2 个自动排队）；显式 `--ffmpeg` 时 mp3/opus/aac/flac 均正确编码并返回对应媒体类型；非本机地址无 key 拒绝启动；隐藏 `reference_encoder.onnx` 退出码 1、追加 1 字节时启动 stderr 输出红色 SHA-256 仅警告且仍能合成，恢复后 `status == ok`；`compileall` 通过。
 
 ## 已知限制

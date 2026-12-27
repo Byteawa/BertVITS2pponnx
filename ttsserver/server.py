@@ -329,11 +329,17 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     _startup_warnings(args.model_dir)
+    try:
+        warmup_seconds = service.manager.warmup()
+    except Exception as exc:
+        _red_stderr(f"[API] ONNX 预热失败，服务未启动：{exc}")
+        return 1
     formats = "wav, pcm, mp3, opus, aac, flac" if service.ffmpeg else "wav, pcm (pass --ffmpeg for mp3/opus/aac/flac)"
     print(
         f"[API] Serving http://{args.host}:{args.port}/v1 "
         f"(default_model={service.manager.default_id}, speaker={service.default_voice}, "
-        f"language={service.language}, concurrency={args.concurrency}, workers={args.workers})",
+        f"language={service.language}, concurrency={args.concurrency}, workers={args.workers}, "
+        f"warmup={warmup_seconds:.2f}s)",
         flush=True,
     )
     print(f"[API] response_format: {formats}; api_key={'set' if service.api_key else 'disabled'}", flush=True)
