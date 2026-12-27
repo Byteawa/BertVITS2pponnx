@@ -1,6 +1,6 @@
 # BertVITS2pp · ONNX Runtime 推理
 
-父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 提供页面任务队列（「加入队列」、已完成 / 合成中 / 排队中三个列表、生成结果预览 / 下载 / 删除），统一全量合成；服务端另带有界并发与同时推理调度（默认并发 32、同时推理 2、常驻模型 2，并发超出同时推理数时自动排队），并提供独立的 OpenAI 兼容 `/v1` 语音服务（`ttsserver/`）。
+父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 提供页面任务队列（「加入队列」、已完成 / 合成中 / 排队中三个列表、生成结果预览 / 下载 / 删除），统一全量合成；服务端另带有界并发与同时推理调度（默认并发 2、同时推理 2、常驻模型 2；调大并发或调小同时推理数时，多出请求自动排队），并提供独立的 OpenAI 兼容 `/v1` 语音服务（`ttsserver/`）。
 
 | 目录 | 内容 |
 |---|---|
@@ -10,7 +10,7 @@
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、全量写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models`） |
 | `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
-| `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 32，可选第 1/2/3 参数分别覆盖） |
+| `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 2，可选第 1/2/3 参数分别覆盖） |
 | `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `references/` | 本地参考音频目录（仅 WAV）：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框添加 |
@@ -119,7 +119,7 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py --download-language-model
 
 ### 3. WebUI
 
-直接双击 `start_webui.bat`（默认以同时推理 2、并发 32 启动；可选第 1 参数为端口，默认 `18080`；可选第 2 参数为同时推理数；可选第 3 参数为并发数。若端口也被占用，可换一个端口）：
+直接双击 `start_webui.bat`（默认以同时推理 2、并发 2 启动；可选第 1 参数为端口，默认 `18080`；可选第 2 参数为同时推理数；可选第 3 参数为并发数。若端口也被占用，可换一个端口）：
 
 ```bat
 start_webui.bat
@@ -134,14 +134,14 @@ start_webui.bat 18080 4 64
 
 ```bash
 python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080 \
-  --concurrency 32 --workers 2 --resident-models 2
+  --concurrency 2 --workers 2 --resident-models 2
 ```
 
 **并发与推理（启动参数）**
 
 | 参数 | 默认 | 允许范围 | 说明 |
 |---|---|---|---|
-| `--concurrency` | `32` | `1..255` | 最大并发请求数（含正在推理与自动排队的请求）；须 ≥ `--workers`，超出范围或小于 workers 拒绝启动；超过并发数返回 HTTP 429 |
+| `--concurrency` | `2` | `1..255` | 最大并发请求数（含正在推理与自动排队的请求）；须 ≥ `--workers`，超出范围或小于 workers 拒绝启动；超过并发数返回 HTTP 429 |
 | `--workers` | `2` | `1..8` | 同时推理的数量（并行执行推理的槽位）；超出范围拒绝启动 |
 | `--resident-models` | `2` | `1..8` | 同时常驻内存的模型数；超出范围拒绝启动 |
 
@@ -304,7 +304,7 @@ python -m ttsserver --host 127.0.0.1 --port 8000
 | `--default-model` | `base` | `model` 为 `tts-1` / `tts-1-hd` / `gpt-4o-mini-tts` / 空串时使用的默认模型 ID（也可填 `finetuned/` 中的模型 ID） |
 | `--speaker` | `0` | `voice` 为 `alloy` / 空串时绑定的说话人 ID 或名称；其它值直接按说话人 ID/名称解析 |
 | `--language` | `auto` | 默认语种；单次请求可用 `language` 覆盖，自动识别排除项可用 `exclude_languages` 覆盖（传 `[]` 重新启用全部语种） |
-| `--concurrency` / `--workers` / `--resident-models` | `32` / `2` / `2` | 与 WebUI 相同的并发数、同时推理数与常驻模型数（范围 `1..255` / `1..8` / `1..8`，且并发数 ≥ 同时推理数）；并发超出推理数时自动排队 |
+| `--concurrency` / `--workers` / `--resident-models` | `2` / `2` / `2` | 与 WebUI 相同的并发数、同时推理数与常驻模型数（范围 `1..255` / `1..8` / `1..8`，且并发数 ≥ 同时推理数）；并发超出推理数时自动排队 |
 | `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | 基础模型与微调模型目录 |
 | `--ffmpeg` | 自动查找 PATH 或 `runtime/ffmpeg/bin` | 可选；用于 `mp3` / `opus` / `aac` / `flac` 编码，找不到时这些格式返回 400 |
 
@@ -395,7 +395,7 @@ Path("speech.wav").write_bytes(speech.content)
 
 - **CLI**：单段参考输出 == 同文件双段等权（`1 1`）== 权重 `1 0`；第二段单段输出 == 权重 `0 1`；`7 3` 混合输出与两段单段均不同；权重数量不匹配、缺 `--reference-audio`、负数/全零权重、非 WAV 输入均以非零退出码并给出明确错误信息（`Unsupported or invalid WAV file: ...`）。
 - **WebUI / HTTP**：`reference_clips` 单段、双段同文件等权、权重 `1 0` / `0 1` 与对应单段输出逐字节一致；旧单段字段 `reference_pcm16` 与 `reference_clips` 单段等价；`7 3` 混合声纹与手算 `0.7*e_a + 0.3*e_b` 最大误差 `0.0`；负权重/全零权重/非法 base64/缺 `pcm16` 返回 400；超过 30 秒的参考段被拒绝；`/api/references` 与 `/api/reference` 只接受 `.wav`（临时 `.mp3` 不列出且 404，`../README.md` 等 404）。
-- **队列与并发**（假合成器单测 + 真实 HTTP）：`--workers 2` 同模型两请求可同时推理；`--workers 1 --concurrency 2` 时第 2 个请求自动排队、第 3 个请求返回 429（JSON 错误体验证）；`--resident-models 1` 下按待处理数优先的实测顺序为 `A1 → B1 → B2 → A2`，模型加载顺序 `A → B → A`；`--resident-models 2` 允许两个不同模型请求同时运行；`--workers 0/9`、`--resident-models 0/9`、`--concurrency 0/256`、`--concurrency 1 --workers 2` 均以退出码 1 拒绝启动（`--workers abc` argparse 退出码 2）；`start_webui.bat` 默认传 `--concurrency 32 --workers 2`。
+- **队列与并发**（假合成器单测 + 真实 HTTP）：`--workers 2` 同模型两请求可同时推理；`--workers 1 --concurrency 2` 时第 2 个请求自动排队、第 3 个请求返回 429（JSON 错误体验证）；`--resident-models 1` 下按待处理数优先的实测顺序为 `A1 → B1 → B2 → A2`，模型加载顺序 `A → B → A`；`--resident-models 2` 允许两个不同模型请求同时运行；`--workers 0/9`、`--resident-models 0/9`、`--concurrency 0/256`、`--concurrency 1 --workers 2` 均以退出码 1 拒绝启动（`--workers abc` argparse 退出码 2）；`start_webui.bat` 默认传 `--concurrency 2 --workers 2`。
 - **无头 Edge + CDP（WebUI）**：文件选择框 `multiple` 且 `accept=".wav,audio/wav"`；references 下拉框只列 `.wav`；逐个添加两段 WAV 后列表显示名称/时长/权重输入并提示总时长；权重 `7 3` 时请求体 `reference_clips` 为两段 44.1k PCM16 base64（`legacyFields=false`）；全零权重在页面提示且不发起合成；`7 3` 合成成功并显示 RTF 与模型标签；单段「移除」与「清空」后请求不再携带参考字段；`node --check` 通过。
 - **WebUI 改版（扁平风格 + 主题切换）**：全部原元素 ID 保留；卡片 1px 描边、8px 圆角、无阴影；主题分段控件切换 `system / light / dark` 时 `--bg/--panel/--accent` 与波形画布颜色（`--wave-*`）同步变化并写入 `localStorage`，刷新后保持；`system` 模式下随 `prefers-color-scheme` 实时切换且不写死 `data-theme`，显式 `light`/`dark` 覆盖系统偏好；底部状态栏显示 `/api/health` 的并发数/常驻模型数/同时推理数，连接失败显示「服务未连接」；合成错误提示为红色错误样式；字数统计、`Ctrl+Enter` 合成、参数「重置」、720px 窄屏单列无横向溢出均验证通过；浅/深色界面截图核对。
 

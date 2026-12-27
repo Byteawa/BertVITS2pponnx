@@ -13,7 +13,7 @@ set "PORT=18080"
 if not "%~1"=="" set "PORT=%~1"
 set "WORKERS=2"
 if not "%~2"=="" set "WORKERS=%~2"
-set "CONCURRENCY=32"
+set "CONCURRENCY=2"
 if not "%~3"=="" set "CONCURRENCY=%~3"
 set "PYTHON=%~dp0python-3.13.10-embed-amd64\python.exe"
 

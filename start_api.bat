@@ -15,7 +15,7 @@ set "API_KEY="
 if not "%~2"=="" set "API_KEY=%~2"
 set "WORKERS=2"
 if not "%~3"=="" set "WORKERS=%~3"
-set "CONCURRENCY=32"
+set "CONCURRENCY=2"
 if not "%~4"=="" set "CONCURRENCY=%~4"
 set "PYTHON=%~dp0python-3.13.10-embed-amd64\python.exe"
 
