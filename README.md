@@ -282,7 +282,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 - `seed` 传 `null`（或空字符串）表示随机；省略时默认 `20261225`。
 - `model`：模型 ID 或 `display_name`（如 `"base"`、`"my_voice"`），省略/空字符串使用服务端当前默认模型；未知或校验不通过的模型返回 400。服务端按 `--workers` 同时推理，按 `--resident-models` 常驻模型（LRU 驱逐空闲模型）；多个模型同时有等待请求时优先处理待处理请求数最多的模型（并列时优先已常驻模型，其次先到者）；总并发上限 `--concurrency`（含自动排队的请求），满时返回 429。
 - 参考音频克隆：`reference_clips` 为数组（仅 WAV；每项 `pcm16` 为单声道 16-bit little-endian PCM 的 base64，`sample_rate` 默认 44100，`weight` 默认 1 且须为非负有限数字、总和 >0，`name` 仅作标签）；每段最长 30 秒，服务端按权重总和归一化后加权混合声纹；请求体上限 64 MiB。`reference_clips` 为空数组/省略时按 `speaker` 编号合成。为兼容旧客户端仍接受单选字段 `reference_pcm16` + `reference_sample_rate`（可带 `reference_audio` 标签，等价于单段权重 1）。
-- - WebUI 服务端只提供 `POST /api/synthesize`（全量 WAV）；已移除 `POST /api/stream`，请求该路径返回 404。
+- WebUI 服务端只提供 `POST /api/synthesize`（全量 WAV）；已移除 `POST /api/stream`，请求该路径返回 404。
 - WebUI 页面任务队列是前端调度：页面按 `/api/health` 的 `workers` 限制后台同时推理请求数，未排到槽位的任务留在浏览器端「排队中」列表，不占用服务端 `--concurrency`；如其它标签页/客户端占满服务端并发数，请求仍可能收到 429 并作为失败任务显示在「已完成」中。
 
 ## OpenAI 兼容 TTS 服务（`ttsserver/`）
@@ -425,4 +425,4 @@ Path("speech.wav").write_bytes(speech.content)
 
 ## 许可
 
-沿用父项目 BertVITS2pp 的 MIT License（见 [LICENSE.md](LICENSE.md)，与父项目 `LICENSE` 一致，版权声明 `Copyright (c) 2026 KdaiP`）。前端 G2P 词典资源复制自父项目 `tokenizer/`。
+沿用父项目 BertVITS2pp 的 MIT License（见 [LICENSE.md](LICENSE.md)，版权声明 `Copyright (c) 2026 KdaiP, Byteawa`）。前端 G2P 词典资源复制自父项目 `tokenizer/`。
