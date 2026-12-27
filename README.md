@@ -1,6 +1,6 @@
 # BertVITS2pp · ONNX Runtime 推理
 
-父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 提供页面任务队列（「加入队列」、已完成 / 合成中 / 排队中三个列表、生成结果预览 / 下载 / 删除），统一全量合成；服务端另带有限请求队列与并行调度（默认并行 2，常驻模型 2，等待队列上限 32）。
+父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 提供页面任务队列（「加入队列」、已完成 / 合成中 / 排队中三个列表、生成结果预览 / 下载 / 删除），统一全量合成；服务端另带有限请求队列与并行调度（默认并行 2，常驻模型 2，等待队列上限 32），并提供独立的 OpenAI 兼容 `/v1` 语音服务（`ttsserver/`）。
 
 | 目录 | 内容 |
 |---|---|
@@ -9,7 +9,9 @@
 | `ttscore/` | 纯推理核心：会话管理、模型注册与校验、ONNX 完整性（SHA-256）校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、全量写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、请求队列与并行调度（`--workers` / `--resident-models` / `--max-queue`） |
+| `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
 | `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、并行数 2、队列上限 32，可选第 1/2/3 参数分别覆盖） |
+| `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、并行数、队列上限） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `references/` | 本地参考音频目录（仅 WAV）：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框添加 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
@@ -278,8 +280,72 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 - `seed` 传 `null`（或空字符串）表示随机；省略时默认 `20261225`。
 - `model`：模型 ID 或 `display_name`（如 `"base"`、`"my_voice"`），省略/空字符串使用服务端当前默认模型；未知或校验不通过的模型返回 400。服务端按 `--workers` 并行处理请求，按 `--resident-models` 常驻模型（LRU 驱逐空闲模型）；多个模型同时有等待请求时优先处理待处理请求数最多的模型（并列时优先已常驻模型，其次先到者）；等待队列上限 `--max-queue`（不含在途请求），满时返回 429。
 - 参考音频克隆：`reference_clips` 为数组（仅 WAV；每项 `pcm16` 为单声道 16-bit little-endian PCM 的 base64，`sample_rate` 默认 44100，`weight` 默认 1 且须为非负有限数字、总和 >0，`name` 仅作标签）；每段最长 30 秒，服务端按权重总和归一化后加权混合声纹；请求体上限 64 MiB。`reference_clips` 为空数组/省略时按 `speaker` 编号合成。为兼容旧客户端仍接受单选字段 `reference_pcm16` + `reference_sample_rate`（可带 `reference_audio` 标签，等价于单段权重 1）。
-- WebUI 服务端只提供 `POST /api/synthesize`（全量 WAV）；已移除 `POST /api/stream`，请求该路径返回 404。
+- - WebUI 服务端只提供 `POST /api/synthesize`（全量 WAV）；已移除 `POST /api/stream`，请求该路径返回 404。
 - WebUI 页面任务队列是前端调度：页面按 `/api/health` 的 `workers` 限制后台并行请求数，未排到槽位的任务留在浏览器端「排队中」列表，不占用服务端 `--max-queue`；如其它标签页/客户端占满服务端槽位，请求仍可能收到 429 并作为失败任务显示在「已完成」中。
+
+## OpenAI 兼容 TTS 服务（`ttsserver/`）
+
+独立服务，兼容 [OpenAI Speech API](https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create)，可直接接入 SillyTavern / Open WebUI / EchoBot / OpenAI Python SDK 等客户端。与 WebUI 一样用标准库 `ThreadingHTTPServer`，复用同一套 `WebUIModelManager`（多模型常驻与 LRU 驱逐、并行 workers、有界队列、ONNX 缺失拒绝启动 / 哈希不符红色警告继续、语言识别模型警告回退），不引入 FastAPI / uvicorn / PyAV。
+
+### 启动
+
+```bash
+python -m ttsserver --host 127.0.0.1 --port 8000
+# 或 Windows 一键脚本：start_api.bat [端口] [API_KEY] [并行数] [队列上限]
+```
+
+常用参数：
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `--host` / `--port` | `127.0.0.1` / `8000` | 监听地址与端口；绑定非本机地址时必须提供 `--api-key`，否则拒绝启动 |
+| `--api-key` | 空（免鉴权） | 设置后校验 `Authorization: Bearer <key>`（恒定时间比较），错误返回 401 `invalid_api_key` |
+| `--default-model` | `base` | `model` 为 `tts-1` / `tts-1-hd` / `gpt-4o-mini-tts` / 空串时使用的默认模型 ID（也可填 `finetuned/` 中的模型 ID） |
+| `--speaker` | `0` | `voice` 为 `alloy` / 空串时绑定的说话人 ID 或名称；其它值直接按说话人 ID/名称解析 |
+| `--language` | `auto` | 默认语种；单次请求可用 `language` 覆盖，自动识别排除项可用 `exclude_languages` 覆盖（传 `[]` 重新启用全部语种） |
+| `--workers` / `--resident-models` / `--max-queue` | `2` / `2` / `32` | 与 WebUI 相同的并行、常驻模型与等待队列上限（范围 `1..8` / `1..8` / `1..255`） |
+| `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | 基础模型与微调模型目录 |
+| `--ffmpeg` | 自动查找 PATH 或 `runtime/ffmpeg/bin` | 可选；用于 `mp3` / `opus` / `aac` / `flac` 编码，找不到时这些格式返回 400 |
+
+### 接口
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /v1/models` | `{"object":"list","data":[{"id","object":"model","created","owned_by":"local"}, ...]}`：包含 `tts-1` 别名和所有有效模型 ID |
+| `POST /v1/audio/speech` | JSON 请求体，成功返回 `200` 原始音频字节与对应 `Content-Type`；仅全量合成，无流式 |
+
+请求体字段与父项目对齐，未知字段一律拒绝：
+
+| 字段 | 约束 / 默认 | 说明 |
+|---|---|---|
+| `model` | 必填 str | `tts-1` / `tts-1-hd` / `gpt-4o-mini-tts` / 空串使用默认模型；也可填有效模型 ID；`voice` 含 `:` 时按 `<model>:<speaker>` 覆盖模型 |
+| `input` | 1–4096 字符 | 文本，切分与停顿策略同核心 |
+| `voice` | 必填 str | `alloy` / 空串 → `--speaker`；否则按说话人 ID/名称解析；提供 `reference_audio` 时声纹覆盖 voice |
+| `response_format` | `wav`（默认） | `wav`（44.1k 16-bit PCM `audio/wav`）、`pcm`（24k 16-bit 小端裸 PCM `application/octet-stream`）；装了 ffmpeg 时另支持 `mp3`、`opus`（48k）、`aac`、`flac` |
+| `speed` | 0.25–4.0，默认 1.0 | 转为 `length_scale = 1 / speed` |
+| `stream_format` | 仅 `"audio"` | 占位兼容字段，无流式输出 |
+| `language` | `str \| null` | 覆盖服务级默认语种 |
+| `exclude_languages` | `list[str] \| null` | 覆盖服务级排除语种 |
+| `reference_audio` | base64 字符串或数组 | 单段/多段 PCM WAV（解码后校验 WAV 格式，权重归一化混合声纹，需 `reference_encoder.onnx`） |
+| `reference_weights` | `list[float] \| null` | 非负且总和 >0，数量须与 `reference_audio` 一致 |
+
+错误统一为 OpenAI 风格 `{"error": {"message", "type": "invalid_request_error", "param", "code"}}`：`400` 参数/格式不支持、`401 invalid_api_key`、`404 model_not_found`、`429 queue_full`、`500 internal_error`。
+
+客户端配置示例（Base URL 填 `http://127.0.0.1:8000/v1`，API Key 本地免鉴权时任填非空字符串如 `local`）：
+
+```python
+from pathlib import Path
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="local")
+speech = client.audio.speech.create(
+    model="tts-1",
+    voice="alloy",
+    input="你好，世界。",
+    response_format="wav",
+)
+Path("speech.wav").write_bytes(speech.content)
+```
 
 ## 推理链路
 
@@ -341,6 +407,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 - **语言识别模型改为显式下载与校验（保留警告回退）**：移除后台自动下载；`language=auto` 时文件缺失输出 `RuntimeWarning`（含 `falling back`、`--download-language-model`）并回退 `fast_langdetect` 随包轻量版 `lid.176.ftz`，CLI 退出码 0 且正常产出 WAV、不产生 `.part` 文件；文件 SHA-256 不匹配同样警告（含 `SHA-256 mismatch` 与下载参数）并回退轻量版；加 `--allow-unverified-language-model` 时仅输出警告并返回原文件路径。显式 `--language chinese` 不受影响；`--download-language-model` 在文件已校验通过时直接提示并退出 0，下载函数用本地 `file://` 源验证了成功写入、错误哈希报错且不留下 `.part` / 目标文件；恢复真实模型后 `model_status() == ok`。
 - **ONNX 文件哈希校验**：`verify_base_onnx()` 对 6 个基础分片校验通过（约 0.8s，进程内按路径+mtime+size 缓存）；移动 `reference_encoder.onnx` 后 core 抛出 `FileNotFoundError`，CLI 退出码 1 且 stderr 列出 `reference_encoder.onnx` 缺失，WebUI 退出码 1 且 `Cannot start WebUI: Missing base ONNX shard(s)...` 拒绝启动、不监听端口；给该文件追加 1 字节后 `model_integrity.status == mismatch`，`inspect_model` 的 `valid` 仍为 `true` 并在 `warnings` 中给出哈希不符，CLI 合成退出码 0 并在 stderr 输出 `[CLI] Model ONNX SHA-256 mismatch (warning only, continuing)` 且不含 download / force 字样、正常产出 WAV；WebUI 启动终端输出 `[WebUI] 模型 ONNX 文件 SHA-256 校验失败（仅警告，继续使用）`（无下载提示），`/api/health` 返回 `mismatch` 与 `file/path/expected/actual`，无头 Edge 1600×900 页面顶部 `#model-integrity-warning` 显示红色提示条（含文件名、期望/实际哈希与「仅警告，服务继续使用这些文件」），`/api/models` 的 base `warnings` 同步列出；恢复原文件后 `status == ok`、页面提示隐藏。
 - **波形重绘与任务区左右分栏**：修复结果卡片初始隐藏时波形画布按 0 尺寸初始化为 1×1、之后只点已完成行时被拉伸模糊的问题（`WaveformView.ensureSize()` 在每次绘制/尺寸变化时按可见 CSS 尺寸与 DPR 重建画布）；画布高度由 96px 调为 56px，峰值桶由 10ms 加密到 2ms，竖条改为 2px 宽 + 2px 间隔并保留圆角/高亮进度/游标。任务卡片改名「合成任务」，左栏「已完成」、右栏上「合成中」下「排队中」（窄屏上下堆叠），按钮改名「加入队列」；无头 Edge 实测仅用队列完成 3 个任务后点击已完成行：画布 742×56、细竖条像素左右半均 >4000、点击中点左半变高亮且时间跳到 00:02.1，浅色主题重绘正常，窄屏堆叠无横向溢出；截图核对深浅色效果。
+- **OpenAI 兼容 `/v1` 服务（`ttsserver/`）**：内嵌 Python 启动真实服务验证 `GET /v1/models` 返回 `tts-1` + `base`；`POST /v1/audio/speech` 默认 `wav`（44.1k、固定种子两次逐字节一致）、`pcm`（24k s16le，时长与 WAV 一致）、`speed=1.6` 输出变短、`voice="base:0"` + `language=english` 正常；单段与 `[7,3]` 双段 base64 WAV `reference_audio` 均成功且输出不同于 speaker 合成；11 组非法请求（多余字段、空文本、越界 speed/stream_format、无 ffmpeg 时 mp3、未知模型/说话人、非法权重/参考音频）与未知路由、`/api/synthesize` 均返回 OpenAI 风格 400/404；`--api-key` 无/错 key 返回 401 `invalid_api_key`、正确 key 成功；`--workers 1 --max-queue 1` 三并发返回 `[200, 200, 429 queue_full]`；显式 `--ffmpeg` 时 mp3/opus/aac/flac 均正确编码并返回对应媒体类型；非本机地址无 key 拒绝启动；隐藏 `reference_encoder.onnx` 退出码 1、追加 1 字节时启动 stderr 输出红色 SHA-256 仅警告且仍能合成，恢复后 `status == ok`；`compileall` 通过。
 
 ## 已知限制
 
@@ -352,6 +419,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 - WebUI 服务端执行并发上限为 `--workers 1..8`、常驻模型上限为 `--resident-models 1..8`、等待队列上限为 `--max-queue 1..255`，超出范围拒绝启动；多个不同模型同时请求时需要切换模型，只能等当前在途请求全部结束后才切换/加载，即使仍有空闲并行槽位；模型加载期间持有调度锁，新请求入队会短暂等待；服务端队列只限制等待中的请求（不含在途请求），满则 429，暂无排队超时或服务端主动取消已入队请求的机制；常驻模型越多内存占用越高。
 - **页面任务队列**只在当前页面内存中维护（刷新/关闭即丢失，无跨标签同步）；「已完成」每条结果同时保留 Float32 波形（预览/波形绘制）与 WAV Blob（播放/下载），删除任务才会释放对应内存，累计大量长音频任务会占用较多浏览器内存。
 - **页面并行调度**按 `/api/health` 的 `workers` 限制本页后台请求数；前台「合成」始终立即发起并占用一个名额，若服务端槽位已被其它标签页/客户端占满仍可能返回 429，此时该任务以红色失败行出现在「已完成」中；页面「排队中」任务可取消，已在请求中的任务不支持浏览器端中止（浏览器断开后服务端仍会完成当前合成）。
+- **`ttsserver/` OpenAI 兼容服务**仅支持全量合成（无流式、无运行时配置接口，启动参数固定）；参考音频仅接受 base64 PCM WAV；`mp3`/`opus`/`aac`/`flac` 依赖外部 ffmpeg（PATH、`--ffmpeg` 或 `runtime/ffmpeg/bin`），未安装时仅支持 `wav` 与 `pcm`。
 
 ## 许可
 
