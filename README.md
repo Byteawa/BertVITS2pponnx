@@ -1,6 +1,6 @@
 # BertVITS2pp · ONNX Runtime 推理
 
-父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime` 和轻量 G2P 前端；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 提供页面任务队列（「加入队列」、已完成 / 合成中 / 排队中三个列表、生成结果预览 / 下载 / 删除），统一全量合成；服务端另带有界并发与同时推理调度（默认并发 2、同时推理 2、常驻模型 2；调大并发或调小同时推理数时，多出请求自动排队），并提供独立的 OpenAI 兼容 `/v1` 语音服务（`ttsserver/`）。
+父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime`、轻量 G2P 前端与 `/v1` 服务音频编码用的 PyAV；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 提供页面任务队列（「加入队列」、已完成 / 合成中 / 排队中三个列表、生成结果预览 / 下载 / 删除），统一全量合成；服务端另带有界并发与同时推理调度（默认并发 2、同时推理 2、常驻模型 2；调大并发或调小同时推理数时，多出请求自动排队），并提供独立的 OpenAI 兼容 `/v1` 语音服务（`ttsserver/`）。
 
 | 目录 | 内容 |
 |---|---|
@@ -9,7 +9,7 @@
 | `ttscore/` | 纯推理核心：会话管理、模型注册与校验、ONNX 完整性（SHA-256）校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、全量写 WAV） |
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models`） |
-| `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
+| `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP + PyAV 编码，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
 | `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 2，可选第 1/2/3 参数分别覆盖） |
 | `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
@@ -287,7 +287,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 ## OpenAI 兼容 TTS 服务（`ttsserver/`）
 
-独立服务，兼容 [OpenAI Speech API](https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create)，可直接接入 SillyTavern / Open WebUI / EchoBot / OpenAI Python SDK 等客户端。与 WebUI 一样用标准库 `ThreadingHTTPServer`，复用同一套 `WebUIModelManager`（多模型常驻与 LRU 驱逐、同时推理 workers、有界并发与自动排队、启动前 ONNX 预热、ONNX 缺失拒绝启动 / 哈希不符红色警告继续、语言识别模型警告回退），不引入 FastAPI / uvicorn / PyAV。
+独立服务，兼容 [OpenAI Speech API](https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create)，可直接接入 SillyTavern / Open WebUI / EchoBot / OpenAI Python SDK 等客户端。与 WebUI 一样用标准库 `ThreadingHTTPServer`，复用同一套 `WebUIModelManager`（多模型常驻与 LRU 驱逐、同时推理 workers、有界并发与自动排队、启动前 ONNX 预热、ONNX 缺失拒绝启动 / 哈希不符红色警告继续、语言识别模型警告回退）；音频编码与父项目一样使用 PyAV（`av`），不引入 FastAPI / uvicorn，也不依赖外部 ffmpeg 或 lameenc。
 
 ### 启动
 
@@ -307,7 +307,6 @@ python -m ttsserver --host 127.0.0.1 --port 8000
 | `--language` | `auto` | 默认语种；单次请求可用 `language` 覆盖，自动识别排除项可用 `exclude_languages` 覆盖（传 `[]` 重新启用全部语种） |
 | `--concurrency` / `--workers` / `--resident-models` | `2` / `2` / `2` | 与 WebUI 相同的并发数、同时推理数与常驻模型数（范围 `1..255` / `1..8` / `1..8`，且并发数 ≥ 同时推理数）；并发超出推理数时自动排队 |
 | `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | 基础模型与微调模型目录 |
-| `--ffmpeg` | 自动查找 PATH 或 `runtime/ffmpeg/bin` | 可选；用于 `mp3` / `opus` / `aac` / `flac` 编码，找不到时这些格式返回 400 |
 
 ### 接口
 
@@ -323,7 +322,7 @@ python -m ttsserver --host 127.0.0.1 --port 8000
 | `model` | 必填 str | `tts-1` / `tts-1-hd` / `gpt-4o-mini-tts` / 空串使用默认模型；也可填有效模型 ID；`voice` 含 `:` 时按 `<model>:<speaker>` 覆盖模型 |
 | `input` | 1–4096 字符 | 文本，切分与停顿策略同核心 |
 | `voice` | 必填 str | `alloy` / 空串 → `--speaker`；否则按说话人 ID/名称解析；提供 `reference_audio` 时声纹覆盖 voice |
-| `response_format` | `wav`（默认） | `wav`（44.1k 16-bit PCM `audio/wav`）、`pcm`（24k 16-bit 小端裸 PCM `application/octet-stream`）；装了 ffmpeg 时另支持 `mp3`、`opus`（48k）、`aac`、`flac` |
+| `response_format` | `mp3`（默认，与父项目一致） | `mp3`（`audio/mpeg`）、`opus`（48k `audio/ogg`）、`aac`（`audio/aac`）、`flac`（`audio/flac`）、`wav`（44.1k 16-bit PCM `audio/wav`）、`pcm`（24k 16-bit 小端裸 PCM `application/octet-stream`）；均由 PyAV 进程内编码 |
 | `speed` | 0.25–4.0，默认 1.0 | 转为 `length_scale = 1 / speed` |
 | `stream_format` | 仅 `"audio"` | 占位兼容字段，无流式输出 |
 | `language` | `str \| null` | 覆盖服务级默认语种 |
@@ -410,7 +409,7 @@ Path("speech.wav").write_bytes(speech.content)
 - **ONNX 文件哈希校验**：`verify_base_onnx()` 对 6 个基础分片校验通过（约 0.8s，进程内按路径+mtime+size 缓存）；移动 `reference_encoder.onnx` 后 core 抛出 `FileNotFoundError`，CLI 退出码 1 且 stderr 列出 `reference_encoder.onnx` 缺失，WebUI 退出码 1 且 `Cannot start WebUI: Missing base ONNX shard(s)...` 拒绝启动、不监听端口；给该文件追加 1 字节后 `model_integrity.status == mismatch`，`inspect_model` 的 `valid` 仍为 `true` 并在 `warnings` 中给出哈希不符，CLI 合成退出码 0 并在 stderr 输出 `[CLI] Model ONNX SHA-256 mismatch (warning only, continuing)` 且不含 download / force 字样、正常产出 WAV；WebUI 启动终端输出 `[WebUI] 模型 ONNX 文件 SHA-256 校验失败（仅警告，继续使用）`（无下载提示），`/api/health` 返回 `mismatch` 与 `file/path/expected/actual`，无头 Edge 1600×900 页面顶部 `#model-integrity-warning` 显示红色提示条（含文件名、期望/实际哈希与「仅警告，服务继续使用这些文件」），`/api/models` 的 base `warnings` 同步列出；恢复原文件后 `status == ok`、页面提示隐藏。
 - **波形重绘与任务区左右分栏**：修复结果卡片初始隐藏时波形画布按 0 尺寸初始化为 1×1、之后只点已完成行时被拉伸模糊的问题（`WaveformView.ensureSize()` 在每次绘制/尺寸变化时按可见 CSS 尺寸与 DPR 重建画布）；画布高度由 96px 调为 56px，峰值桶由 10ms 加密到 2ms，竖条改为 2px 宽 + 2px 间隔并保留圆角/高亮进度/游标。任务卡片改名「合成任务」，左栏「已完成」、右栏上「合成中」下「排队中」（窄屏上下堆叠），按钮改名「加入队列」；无头 Edge 实测仅用队列完成 3 个任务后点击已完成行：画布 742×56、细竖条像素左右半均 >4000、点击中点左半变高亮且时间跳到 00:02.1，浅色主题重绘正常，窄屏堆叠无横向溢出；截图核对深浅色效果。
 - **启动 ONNX 预热**：真实启动 WebUI 与 API 服务时，监听前均完成一次内部短文本推理与 `reference_encoder` 预热（约 5.3~5.7s），启动日志含 `warmup=<秒数>`，WebUI `/api/health` 的 `loaded_models` 已包含 `base`（首个请求不再承担冷启动耗时）；模拟预热抛错时 WebUI 返回退出码 1 且不监听端口，红色提示「ONNX 预热失败，服务未启动」。
-- **OpenAI 兼容 `/v1` 服务（`ttsserver/`）**：内嵌 Python 启动真实服务验证 `GET /v1/models` 返回 `tts-1` + `base`；`POST /v1/audio/speech` 默认 `wav`（44.1k、固定种子两次逐字节一致）、`pcm`（24k s16le，时长与 WAV 一致）、`speed=1.6` 输出变短、`voice="base:0"` + `language=english` 正常；单段与 `[7,3]` 双段 base64 WAV `reference_audio` 均成功且输出不同于 speaker 合成；11 组非法请求（多余字段、空文本、越界 speed/stream_format、无 ffmpeg 时 mp3、未知模型/说话人、非法权重/参考音频）与未知路由、`/api/synthesize` 均返回 OpenAI 风格 400/404；`--api-key` 无/错 key 返回 401 `invalid_api_key`、正确 key 成功；`--workers 1 --concurrency 2` 三并发返回 `[200, 200, 429 concurrency_full]`（第 2 个自动排队）；显式 `--ffmpeg` 时 mp3/opus/aac/flac 均正确编码并返回对应媒体类型；非本机地址无 key 拒绝启动；隐藏 `reference_encoder.onnx` 退出码 1、追加 1 字节时启动 stderr 输出红色 SHA-256 仅警告且仍能合成，恢复后 `status == ok`；`compileall` 通过。
+- **OpenAI 兼容 `/v1` 服务（`ttsserver/`）**：内嵌 Python 启动真实服务验证 `GET /v1/models` 返回 `tts-1` + `base`；`POST /v1/audio/speech` 不传 `response_format` 时默认返回 `mp3`（`audio/mpeg`，44.1k 约 2.36s）；PyAV 进程内编码的 `mp3`/`opus`（48k `audio/ogg`）/`aac`（`audio/aac`）/`flac`（`audio/flac`）/`wav`（44.1k `audio/wav`）/`pcm`（24k s16le `application/octet-stream`）六种格式时长一致、媒体类型正确；`wav` 固定种子两次逐字节一致、`speed=1.6` 输出变短、`voice="base:0"` + `language=english` 正常；单段与 `[7,3]` 双段不同频率 base64 WAV `reference_audio` 均成功且输出不同于 speaker 合成；8 组非法请求（多余字段、空文本、越界 speed/stream_format、非法 response_format、未知说话人、非法权重/参考音频）与未知模型 404 `model_not_found`、未知路由、`/api/synthesize` 均返回 OpenAI 风格错误；`--api-key` 无/错 key 返回 401 `invalid_api_key`、正确 key 成功；`--workers 1 --concurrency 2` 三并发返回 `[200, 200, 429 concurrency_full]`（第 2 个自动排队）；`--ffmpeg` 参数已移除（argparse 退出码 2）、非本机地址无 key 拒绝启动；隐藏 `reference_encoder.onnx` 退出码 1、探针修改 1 字节元数据导致哈希不符时启动 stderr 输出红色 SHA-256 仅警告且仍能合成 mp3，恢复后 `status == ok`；`compileall` 通过。
 
 ## 已知限制
 
@@ -422,7 +421,7 @@ Path("speech.wav").write_bytes(speech.content)
 - WebUI 服务端并发数 `--concurrency 1..255`（含正在推理与自动排队的请求）、同时推理数 `--workers 1..8`、常驻模型上限 `--resident-models 1..8`，须满足 `concurrency >= workers`，超出范围拒绝启动；多个不同模型同时请求时需要切换模型，只能等当前在途请求全部结束后才切换/加载，即使仍有空闲推理槽位；模型加载期间持有调度锁，新请求入队会短暂等待；并发满（在途 + 自动排队达到并发数）时返回 429，暂无排队超时或服务端主动取消已入队请求的机制；常驻模型越多内存占用越高。
 - **页面任务队列**只在当前页面内存中维护（刷新/关闭即丢失，无跨标签同步）；「已完成」每条结果同时保留 Float32 波形（预览/波形绘制）与 WAV Blob（播放/下载），删除任务才会释放对应内存，累计大量长音频任务会占用较多浏览器内存。
 - **页面同时推理调度**按 `/api/health` 的 `workers` 限制本页后台请求数；前台「合成」始终立即发起并占用一个名额，若服务端槽位已被其它标签页/客户端占满仍可能返回 429，此时该任务以红色失败行出现在「已完成」中；页面「排队中」任务可取消，已在请求中的任务不支持浏览器端中止（浏览器断开后服务端仍会完成当前合成）。
-- **`ttsserver/` OpenAI 兼容服务**仅支持全量合成（无流式、无运行时配置接口，启动参数固定）；参考音频仅接受 base64 PCM WAV；`mp3`/`opus`/`aac`/`flac` 依赖外部 ffmpeg（PATH、`--ffmpeg` 或 `runtime/ffmpeg/bin`），未安装时仅支持 `wav` 与 `pcm`。
+- **`ttsserver/` OpenAI 兼容服务**仅支持全量合成（无流式、无运行时配置接口，启动参数固定）；参考音频仅接受 base64 PCM WAV；六种 `response_format` 均由内嵌 PyAV 进程内编码，无需外部 ffmpeg 或 lameenc。
 
 ## 许可
 

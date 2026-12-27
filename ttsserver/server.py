@@ -1,4 +1,4 @@
-"""OpenAI-compatible /v1 speech server using only the standard library + ONNX Runtime."""
+"""OpenAI-compatible /v1 speech server using the standard library, ONNX Runtime and PyAV."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ from ttswebui.engine import (  # noqa: E402
     WebUIOptions,
     WebUISynthesizer,
 )
-from .audio import AudioEncodingError, encode_audio, find_ffmpeg  # noqa: E402
+from .audio import AudioEncodingError, encode_audio  # noqa: E402
 from .protocol import (  # noqa: E402
     DEFAULT_VOICES,
     MODEL_ALIASES,
@@ -82,14 +82,12 @@ class SpeechService:
         language: str = "auto",
         exclude_languages: tuple[str, ...] = (),
         api_key: str = "",
-        ffmpeg: str | None = None,
     ) -> None:
         self.manager = manager
         self.default_voice = speaker
         self.language = language
         self.exclude_languages = tuple(exclude_languages)
         self.api_key = api_key
-        self.ffmpeg = ffmpeg
 
     def check_auth(self, authorization: str | None) -> None:
         if not self.api_key:
@@ -176,7 +174,7 @@ class SpeechService:
             raise ApiError(str(exc)) from exc
 
         try:
-            return encode_audio(waveform, sample_rate, req.response_format, ffmpeg=self.ffmpeg)
+            return encode_audio(waveform, sample_rate, req.response_format)
         except AudioEncodingError as exc:
             raise ApiError(str(exc), param="response_format", code="unsupported_response_format") from exc
 
@@ -263,7 +261,6 @@ class SpeechHandler(BaseHTTPRequestHandler):
 
 
 def build_service(args: argparse.Namespace) -> SpeechService:
-    ffmpeg = find_ffmpeg(args.ffmpeg)
     excluded = tuple(part.strip() for part in args.exclude_languages if part.strip())
     manager = WebUIModelManager(
         model_dir=args.model_dir,
@@ -279,7 +276,6 @@ def build_service(args: argparse.Namespace) -> SpeechService:
         language=args.language,
         exclude_languages=excluded,
         api_key=args.api_key,
-        ffmpeg=ffmpeg,
     )
 
 
@@ -317,7 +313,6 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"Resident models (default {DEFAULT_RESIDENT_MODELS})")
     parser.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY,
                         help=f"Maximum concurrent requests including auto-queued ones (must be >= workers, default {DEFAULT_CONCURRENCY})")
-    parser.add_argument("--ffmpeg", default=None, help="Optional ffmpeg executable for mp3/opus/aac/flac")
     args = parser.parse_args(argv)
 
     try:
@@ -334,7 +329,6 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         _red_stderr(f"[API] ONNX 预热失败，服务未启动：{exc}")
         return 1
-    formats = "wav, pcm, mp3, opus, aac, flac" if service.ffmpeg else "wav, pcm (pass --ffmpeg for mp3/opus/aac/flac)"
     print(
         f"[API] Serving http://{args.host}:{args.port}/v1 "
         f"(default_model={service.manager.default_id}, speaker={service.default_voice}, "
@@ -342,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
         f"warmup={warmup_seconds:.2f}s)",
         flush=True,
     )
-    print(f"[API] response_format: {formats}; api_key={'set' if service.api_key else 'disabled'}", flush=True)
+    print(f"[API] response_format: mp3 (default), opus, aac, flac, wav, pcm; api_key={'set' if service.api_key else 'disabled'}", flush=True)
     try:
         httpd = SpeechServer((args.host, args.port), service)
     except OSError as exc:

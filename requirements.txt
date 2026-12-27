@@ -23,3 +23,6 @@ mecab-ko-dic
 # BERT fast tokenizer (load tokenizer.json directly, no transformers)
 # 1.x removed offsets/special_tokens_mask from Encoding, which the alignment needs.
 tokenizers>=0.21,<1
+
+# OpenAI-compatible /v1 audio encoding (FFmpeg bundled in PyAV; no external ffmpeg)
+av>=19

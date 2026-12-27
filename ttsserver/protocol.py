@@ -66,7 +66,7 @@ class SpeechRequest:
     model: str
     input: str
     voice: str
-    response_format: str = "wav"
+    response_format: str = "mp3"
     speed: float = 1.0
     stream_format: str = "audio"
     language: str | None = None
@@ -130,7 +130,7 @@ def parse_speech_request(payload: object) -> SpeechRequest:
             param="input",
         )
 
-    response_format = payload.get("response_format", "wav")
+    response_format = payload.get("response_format", "mp3")
     if response_format not in RESPONSE_FORMATS:
         raise ApiError(
             f"response_format must be one of {', '.join(sorted(RESPONSE_FORMATS))}",
