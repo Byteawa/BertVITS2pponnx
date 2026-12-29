@@ -1,5 +1,7 @@
 # BertVITS2pp · ONNX Runtime 推理
 
+[English](en-README.md)
+
 父项目 [BertVITS2pp](https://github.com/KdaiP/BertVITS2pp) 的纯 ONNX Runtime 推理实现：**运行时不依赖 PyTorch / transformers**，只保留 `numpy`、`onnxruntime`、轻量 G2P 前端与 `/v1` 服务音频编码用的 PyAV；默认固定随机种子，相同输入逐样本可复现；支持上传或从 `references/` 添加一段或多段 WAV 参考音频（按权重混合声纹）克隆声线；支持在基础模型与 `finetuned/` 下的微调模型之间切换；WebUI 提供页面任务队列（「加入队列」、已完成 / 合成中 / 排队中三个列表、生成结果预览 / 下载 / 删除），统一全量合成；服务端另带有界并发与同时推理调度（默认并发 2、同时推理 2、常驻模型 2；调大并发或调小同时推理数时，多出请求自动排队），并提供独立的 OpenAI 兼容 `/v1` 语音服务（`ttsserver/`）。
 
 | 目录 | 内容 |
@@ -389,7 +391,7 @@ Path("speech.wav").write_bytes(speech.content)
 - **页面同时推理调度**按 `/api/health` 的 `workers` 限制本页后台请求数；前台「合成」始终立即发起并占用一个名额，若服务端槽位已被其它标签页/客户端占满仍可能返回 429，此时该任务以红色失败行出现在「已完成」中；页面「排队中」任务可取消，已在请求中的任务不支持浏览器端中止（浏览器断开后服务端仍会完成当前合成）。
 - **`ttsserver/` OpenAI 兼容服务**仅支持全量合成（无流式、无运行时配置接口，启动参数固定）；参考音频仅接受 base64 PCM WAV；六种 `response_format` 均由内嵌 PyAV 进程内编码，无需外部 ffmpeg 或 lameenc。
 
-完整验证记录见 [VERIFICATION.md](VERIFICATION.md)。
+完整验证记录见 [VERIFICATION.md](VERIFICATION.md)，后续计划见 [ROADMAP.md](ROADMAP.md)。
 
 ## 许可
 
