@@ -20,10 +20,10 @@
 
 ### 1. 环境
 
-仓库自带内嵌 Python 3.13.10（`python-3.13.10-embed-amd64/`，不进 git；其 `python313._pth` 已把 `.`、`..`、`Lib\site-packages` 加入导入路径并启用 `import site`）。按需重装依赖：
+仓库自带内嵌 Python 3.13.10（`python-3.13.10-embed-amd64/`，不进 git；其 `python313._pth` 已把 `.`、`..`、`Lib\site-packages` 加入导入路径并启用 `import site`）。按需重装依赖：`requirements.txt` 是宽松约束，`requirements.lock.txt` 是从当前内嵌环境导出的精确版本锁（60 个运行时包，不含 pip / setuptools / wheel），要完全复现环境用锁文件安装：
 
 ```bash
-python-3.13.10-embed-amd64/python.exe -m pip install -r requirements.txt
+python-3.13.10-embed-amd64/python.exe -m pip install -r requirements.lock.txt
 ```
 
 > `tokenizers` 锁定 `>=0.21,<1`：1.x 移除了 `Encoding.offsets` / `special_tokens_mask`，token→音素对齐依赖它们。
