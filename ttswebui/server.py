@@ -69,6 +69,21 @@ def report_model_integrity(integrity) -> None:
         )
 
 
+def _is_loopback(host: str) -> bool:
+    return host in {"localhost", "::1"} or host.startswith("127.")
+
+
+def report_public_bind_warning(host: str, port: int) -> None:
+    """Warn in red when binding beyond loopback (WebUI has no authentication)."""
+    if _is_loopback(host):
+        return
+    _write_red_stderr(
+        f"[WebUI] 警告：正在绑定非本机地址 {host}:{port}，当前 WebUI 无鉴权；"
+        "能访问该端口的任何人都可以调用合成接口并查看模型/参考文件信息。"
+        "建议仅绑定 127.0.0.1，或通过防火墙 / 带鉴权的反向代理限制访问。"
+    )
+
+
 def _write_red_stderr(message: str) -> None:
     """Print a warning in red on a terminal (plain text when stderr is redirected)."""
     if sys.stderr.isatty():
@@ -222,6 +237,7 @@ def create_server(
     resident_models: int = DEFAULT_RESIDENT_MODELS,
     concurrency: int = DEFAULT_CONCURRENCY,
 ) -> ThreadingHTTPServer:
+    report_public_bind_warning(host, port)
     manager = WebUIModelManager(
         model_dir=model_dir,
         finetuned_dir=finetuned_dir,

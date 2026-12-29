@@ -137,6 +137,8 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
   --concurrency 2 --workers 2 --resident-models 2
 ```
 
+> **安全提示**：WebUI 默认仅监听 `127.0.0.1`，且没有鉴权。若用 `--host` 绑定非本机地址（`0.0.0.0`、局域网 IP 等），启动时会打印红色警告但不阻止启动；请自行通过防火墙或带访问控制的反向代理限制访问。
+
 **并发与推理（启动参数）**
 
 | 参数 | 默认 | 允许范围 | 说明 |
