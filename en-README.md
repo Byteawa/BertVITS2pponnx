@@ -6,7 +6,7 @@ A pure ONNX Runtime inference implementation of the parent project [BertVITS2pp]
 
 | Directory | Contents |
 |---|---|
-| `models/` | Exported ONNX shards and configs (`.onnx` / `.npy` are not in git) |
+| `models/` | Exported ONNX shards and configs (`.onnx` / `.npy` are not in git; see [models/README.md](models/README.md) for a per-file breakdown) |
 | `finetuned/` | Fine-tuned model directory: one subfolder per model (ONNX and configs ignored by `.gitignore`, only `README.md` tracked); auto-detected by the CLI and WebUI |
 | `ttscore/` | Pure inference core: session management, model registry and validation, ONNX integrity (SHA-256) checks, speaker lookup, reference audio preprocessing and speaker embedding, frontend (G2P + BERT features), `BertVITS2ppCore`, segmentation planning |
 | `ttscli/` | Command-line synthesis (handles sentence splitting, per-segment inference, pause stitching and full WAV output) |
@@ -51,7 +51,7 @@ It first checks the existing file: if present and valid, it reports success and 
 
 ### 2. Model files
 
-`models/*.onnx` and `models/*.npy` are ignored by `.gitignore`; after cloning, re-export them in the parent project (which has torch):
+`models/*.onnx` and `models/*.npy` are ignored by `.gitignore`; after cloning, re-export them in the parent project (which has torch); for the purpose, I/O signatures and verification rules of all 13 files, see [models/README.md](models/README.md):
 
 ```bash
 # Run in the parent project root (the BertVITS2pp directory containing models/, wrappers/, tokenizer/)

@@ -6,7 +6,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| `models/` | 导出的 ONNX 与配置（`.onnx` / `.npy` 不进 git） |
+| `models/` | 导出的 ONNX 与配置（`.onnx` / `.npy` 不进 git；每个文件的用途见 [models/README.md](models/README.md)） |
 | `finetuned/` | 微调模型目录：每个模型一个子目录（ONNX 与配置被 `.gitignore` 忽略，仅 `README.md` 入库）；CLI 与 WebUI 自动识别 |
 | `ttscore/` | 纯推理核心：会话管理、模型注册与校验、ONNX 完整性（SHA-256）校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、全量写 WAV） |
@@ -51,7 +51,7 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py --download-language-model
 
 ### 2. 模型文件
 
-`models/*.onnx` 与 `models/*.npy` 被 `.gitignore` 忽略，克隆后需在父项目（有 torch）中重新导出：
+`models/*.onnx` 与 `models/*.npy` 被 `.gitignore` 忽略，克隆后需在父项目（有 torch）中重新导出；13 个文件各自的用途、输入输出与校验规则见 [models/README.md](models/README.md)：
 
 ```bash
 # 在父项目根目录（含 models/、wrappers/、tokenizer/ 的 BertVITS2pp 目录）下执行
