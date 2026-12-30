@@ -10,10 +10,10 @@ A pure ONNX Runtime inference implementation of the parent project [BertVITS2pp]
 | `finetuned/` | Fine-tuned model directory: one subfolder per model (ONNX and configs ignored by `.gitignore`, only `README.md` tracked); auto-detected by the CLI and WebUI |
 | `ttscore/` | Pure inference core: session management, model registry and validation, ONNX integrity (SHA-256) checks, speaker lookup, reference audio preprocessing and speaker embedding, frontend (G2P + BERT features), `BertVITS2ppCore`, segmentation planning |
 | `ttscli/` | Command-line synthesis (handles sentence splitting, per-segment inference, pause stitching and full WAV output) |
-| `ttswebui/` | Single-page WebUI + standard-library HTTP server (zero extra web dependencies): full WAV synthesis, in-page task queue (add to queue / three lists / preview, download, delete), concurrency and simultaneous-inference scheduling (`--concurrency` / `--workers` / `--resident-models`) |
+| `ttswebui/` | Single-page WebUI + standard-library HTTP server (zero extra web dependencies): full WAV synthesis, in-page task queue (add to queue / three lists / preview, download, delete), concurrency and simultaneous-inference scheduling (`--concurrency` / `--workers` / `--resident-models` / `--auto-schedule`) |
 | `ttsserver/` | OpenAI-compatible `/v1` speech service (standard-library HTTP + PyAV encoding, reusing `WebUIModelManager` scheduling and ONNX checks): `GET /v1/models`, `POST /v1/audio/speech` |
-| `start_webui.bat` | One-click Windows WebUI launcher (default port `18080`, workers 2, concurrency 2; optional 1st/2nd/3rd arguments override them) |
-| `start_api.bat` | One-click Windows OpenAI-compatible API launcher (default port `18000`; optional 1st/2nd/3rd/4th arguments override port, API key, workers, concurrency) |
+| `start_webui.bat` | One-click Windows WebUI launcher (default port `18080`, workers 2, concurrency 2; optional 1st/2nd/3rd arguments override them; `AUTO_SCHEDULE=1` enables auto scheduling) |
+| `start_api.bat` | One-click Windows OpenAI-compatible API launcher (default port `18000`; optional 1st/2nd/3rd/4th arguments override port, API key, workers, concurrency; `AUTO_SCHEDULE=1` enables auto scheduling) |
 | `exporter/` | Export / alignment verification scripts that only run in the legacy torch environment |
 | `references/` | Local reference audio directory (WAV only): added audio files are ignored by `.gitignore`, only `README.md` tracked; can be added from the WebUI dropdown |
 | `workspace/` | Temporary outputs such as generated audio (not in git) |
@@ -121,13 +121,14 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py --download-language-model
 
 ### 3. WebUI
 
-Double-click `start_webui.bat` (starts with workers 2 and concurrency 2; optional 1st argument is the port, default `18080`; 2nd is workers; 3rd is concurrency. If the port is taken, pick another one):
+Double-click `start_webui.bat` (starts with workers 2 and concurrency 2; optional 1st argument is the port, default `18080`; 2nd is workers; 3rd is concurrency; set `AUTO_SCHEDULE=1` to enable automatic scheduling, otherwise arrival-order FIFO is used. If the port is taken, pick another one):
 
 ```bat
 start_webui.bat
 start_webui.bat 18081
 start_webui.bat 18080 3
 start_webui.bat 18080 4 64
+set AUTO_SCHEDULE=1 && start_webui.bat
 ```
 
 > Avoid `8080` by default: if the browser previously visited another WebUI on `http://127.0.0.1:8080` (e.g. llama.cpp), its Service Worker can intercept that origin from cache, showing an old UI that keeps requesting `/props`, `/tools`, etc. Clear the site data for that origin in browser DevTools ("Application → Storage"), or use the script default `18080`. In addition, 404 responses from this server include `Clear-Site-Data`, so stale Service Workers are cleared and the page reloads on the next request.
@@ -137,6 +138,7 @@ Equivalent manual command:
 ```bash
 python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080 \
   --concurrency 2 --workers 2 --resident-models 2
+# Append --auto-schedule to enable batch-aware automatic model scheduling
 ```
 
 > **Security note**: The WebUI listens on `127.0.0.1` only by default and has **no authentication**. Binding to a non-loopback address (`0.0.0.0`, a LAN IP, etc.) via `--host` prints a red warning at startup without blocking it; restrict access yourself with a firewall or an access-controlled reverse proxy.
@@ -148,11 +150,12 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 | `--concurrency` | `2` | `1..255` | Maximum concurrent requests (including running and auto-queued ones); must be ≥ `--workers`; out-of-range or smaller than workers refuses startup; excess requests receive HTTP 429 |
 | `--workers` | `2` | `1..8` | Number of simultaneous inference slots; out-of-range refuses startup |
 | `--resident-models` | `2` | `1..8` | Maximum models kept in memory at once; out-of-range refuses startup |
+| `--auto-schedule` | off | — | Enable batch-aware automatic model scheduling; off by default (arrival-order FIFO dispatch) |
 
 - There is no separate queue-size flag: when concurrency exceeds workers, extra requests are **queued automatically** until an inference slot frees up; e.g. `--workers 1 --concurrency 8` runs 1 request and queues up to 7 more, with the 9th receiving 429.
-- Each synthesis request validates the model and enters a FIFO waiting queue; when a slot is free it is dispatched by model priority.
+- Each synthesis request validates the model and enters a bounded waiting queue; when a slot is free it is dispatched in **arrival order (FIFO)** by default. If the head job's model cannot currently be loaded (resident cache full and all resident models in flight), the head is skipped and the next immediately runnable job is dispatched so slots do not idle.
 - Requests for the same model can run in parallel across slots (up to `--workers`); each request holds a slot until its response finishes.
-- When several models have waiting requests, the model with the **most pending requests** is scheduled first (ties prefer an already resident model, then earliest arrival), draining that model's queue before switching; `--resident-models 1` is single-model batch switching mode.
+- **Automatic scheduling (`--auto-schedule`)**: a non-resident model is considered only once its pending count reaches `max(2, --workers)` or its oldest queued request has waited ≥20 s (avoiding switches for a single request while preventing starvation of small queues). Candidates rank by `pending + aging (+1 per 10 s, capped at +4) + 0.5 resident bonus`, ties breaking by earliest arrival, so a model's queue drains before switching. If no candidate qualifies (e.g. startup warmup or an empty resident cache), dispatch falls back to arrival order so a free slot never stalls. `/api/health` exposes `auto_schedule` to reflect the active mode.
 - The resident cache is managed LRU: when a non-resident model must be loaded and the cache is full, only idle models with **no in-flight requests** are evicted (preferring those with no waiting requests), never interrupting running inference; if all resident models are in flight, requests wait in the queue.
 - First switch to a model includes ONNX session load time in the queued request's wait; when concurrency is full, `POST /api/synthesize` returns `429 {"error": ...}`.
 - **Startup warmup**: before listening, the server runs one full frontend + ONNX inference on a short text (`"你好"`) with the default model, and if supported runs `reference_encoder` on a 0.5 s synthesized tone, loading the default model into the resident cache and initializing all ONNX sessions; startup logs `warmup=<seconds>`. Warmup failure refuses startup (prints a red error).
@@ -284,7 +287,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 ```
 
 - `seed` set to `null` (or an empty string) means random; omitted defaults to `20261225`.
-- `model`: model ID or `display_name` (e.g. `"base"`, `"my_voice"`), omitted/empty uses the server's current default model; unknown or invalid models return 400. The server runs `--workers` inferences simultaneously and keeps `--resident-models` models resident (LRU evicts idle models); when several models have waiting requests, the one with the most pending requests is served first (ties prefer resident, then earliest arrival); total concurrency is capped by `--concurrency` (including auto-queued requests), returning 429 when full.
+- `model`: model ID or `display_name` (e.g. `"base"`, `"my_voice"`), omitted/empty uses the server's current default model; unknown or invalid models return 400. The server runs `--workers` inferences simultaneously and keeps `--resident-models` models resident (LRU evicts idle models); queued requests default to arrival-order FIFO dispatch, or batch-aware automatic scheduling when `--auto-schedule` is enabled (see above); total concurrency is capped by `--concurrency` (including auto-queued requests), returning 429 when full.
 - Reference audio cloning: `reference_clips` is an array (WAV only; each `pcm16` is base64-encoded mono 16-bit little-endian PCM, `sample_rate` defaults to 44100, `weight` defaults to 1 and must be a non-negative finite number with total >0, `name` is only a label); max 30 s per clip; the server normalizes weights and blends the speaker embeddings; request body limit is 64 MiB. An empty or omitted `reference_clips` synthesizes with the `speaker` ID. For backward compatibility, the single-clip fields `reference_pcm16` + `reference_sample_rate` (optional `reference_audio` label, equivalent to one clip with weight 1) are still accepted.
 - The WebUI server provides only `POST /api/synthesize` (full WAV); `POST /api/stream` has been removed and returns 404.
 - The WebUI page task queue is frontend scheduling: the page limits concurrent background requests using `workers` from `/api/health`; tasks without a slot stay in the browser-side "Queued" list and do not consume server `--concurrency`; if other tabs/clients fill server concurrency, a request can still receive 429 and appear as a failed row in "Completed".
@@ -298,6 +301,7 @@ A standalone service compatible with the [OpenAI Speech API](https://developers.
 ```bash
 python -m ttsserver --host 127.0.0.1 --port 8000
 # or the Windows one-click script: start_api.bat [port] [API_KEY] [workers] [concurrency]
+# --auto-schedule (or set AUTO_SCHEDULE=1 before running the script) is also supported
 ```
 
 Common flags:
@@ -310,6 +314,7 @@ Common flags:
 | `--speaker` | `0` | Speaker ID or name bound to `voice` = `alloy` / empty; other values resolve directly by speaker ID/name |
 | `--language` | `auto` | Default language; overridden per request by `language`, and auto-detection exclusions by `exclude_languages` (pass `[]` to re-enable all languages) |
 | `--concurrency` / `--workers` / `--resident-models` | `2` / `2` / `2` | Same as WebUI: concurrency, simultaneous inference and resident models (ranges `1..255` / `1..8` / `1..8`, concurrency ≥ workers); excess requests queue automatically |
+| `--auto-schedule` | off | Same batch-aware automatic scheduling switch as WebUI; off by default (arrival-order FIFO dispatch) |
 | `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | Base and fine-tuned model directories |
 
 ### Endpoints
@@ -386,7 +391,7 @@ Text
 - The vocoder and BERT are FP32; quantization / FP16 are not enabled.
 - `tokenizers` must be `<1` (see above).
 - Fine-tuned models must be architecture-compatible with the base model (`bert_channels` equal to the base BERT `hidden_size`; sample rate etc. come from their own `audio_config.json`); no script is provided to export/package a fine-tuned checkpoint into `finetuned/`.
-- WebUI server concurrency `--concurrency 1..255` (including running and auto-queued requests), workers `--workers 1..8`, resident models `--resident-models 1..8`, requiring `concurrency >= workers`; out-of-range refuses startup; when requests target several different models, switching can only happen after all in-flight requests finish, even if inference slots are free; the scheduling lock is held during model loading, so new requests briefly wait in the queue; when concurrency is full (in-flight + auto-queued), 429 is returned, and there is currently no queue timeout or server-side cancellation of queued requests; more resident models means more memory usage.
+- WebUI server concurrency `--concurrency 1..255` (including running and auto-queued requests), workers `--workers 1..8`, resident models `--resident-models 1..8`, requiring `concurrency >= workers`; out-of-range refuses startup; when the head queued model cannot be loaded (resident cache full and all resident models in flight), FIFO skips it and dispatches a resident model's request first, but loading a new model still waits for an idle resident slot to evict; the scheduling lock is held during model loading, so new requests briefly wait in the queue; when concurrency is full (in-flight + auto-queued), 429 is returned, and there is currently no queue timeout or server-side cancellation of queued requests; more resident models means more memory usage.
 - **In-page task queue** lives only in the current page's memory (lost on refresh/close, no cross-tab sync); each "Completed" result keeps both a Float32 waveform (preview/waveform drawing) and a WAV Blob (playback/download), released only when the task is deleted, so accumulating many long audio tasks uses considerable browser memory.
 - **In-page simultaneous-inference scheduling** limits this page's background requests using `workers` from `/api/health`; foreground "Synthesize" is always sent immediately and takes one slot; if server slots are already full from other tabs/clients it can still return 429, in which case the task appears as a red failed row in "Completed"; "Queued" tasks can be cancelled, but requests already in flight cannot be aborted from the browser (the server finishes the current synthesis even after the browser disconnects).
 - **`ttsserver/` OpenAI-compatible service** supports full-length synthesis only (no streaming, no runtime configuration endpoint, startup flags are fixed); reference audio accepts only base64 PCM WAV; all six `response_format` values are encoded in-process by embedded PyAV without external ffmpeg or lameenc.

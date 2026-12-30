@@ -236,6 +236,7 @@ def create_server(
     workers: int = DEFAULT_WORKERS,
     resident_models: int = DEFAULT_RESIDENT_MODELS,
     concurrency: int = DEFAULT_CONCURRENCY,
+    auto_schedule: bool = False,
 ) -> ThreadingHTTPServer:
     report_public_bind_warning(host, port)
     manager = WebUIModelManager(
@@ -245,6 +246,7 @@ def create_server(
         workers=workers,
         resident_models=resident_models,
         concurrency=concurrency,
+        auto_schedule=auto_schedule,
     )
     handler = type("BoundWebUIHandler", (WebUIHandler,), {"manager": manager})
     return ThreadingHTTPServer((host, port), handler)
@@ -278,6 +280,10 @@ def main(argv=None) -> int:
             f"(1..{MAX_CONCURRENCY}, must be >= workers, default {DEFAULT_CONCURRENCY})"
         ),
     )
+    parser.add_argument(
+        "--auto-schedule", action="store_true",
+        help="Enable batch-aware automatic model scheduling instead of arrival-order (FIFO) dispatch",
+    )
     args = parser.parse_args(argv)
     warning = language_model_warning()
     if warning is not None:
@@ -286,7 +292,8 @@ def main(argv=None) -> int:
         server = create_server(
             args.host, args.port, args.model_dir,
             finetuned_dir=args.finetuned_dir, default_model=args.model,
-            workers=args.workers, resident_models=args.resident_models, concurrency=args.concurrency,
+            workers=args.workers, resident_models=args.resident_models,
+            concurrency=args.concurrency, auto_schedule=args.auto_schedule,
         )
     except ValueError as exc:
         raise SystemExit(f"Cannot start WebUI: {exc}") from exc
@@ -301,7 +308,8 @@ def main(argv=None) -> int:
     print(
         f"WebUI listening on http://{args.host}:{args.port} "
         f"(concurrency={args.concurrency}, workers={args.workers}, "
-        f"resident_models={args.resident_models}, warmup={warmup_seconds:.2f}s)",
+        f"resident_models={args.resident_models}, "
+        f"auto_schedule={'on' if args.auto_schedule else 'off'}, warmup={warmup_seconds:.2f}s)",
         flush=True,
     )
     try:

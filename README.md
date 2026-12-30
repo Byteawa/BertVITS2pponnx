@@ -10,10 +10,10 @@
 | `finetuned/` | 微调模型目录：每个模型一个子目录（ONNX 与配置被 `.gitignore` 忽略，仅 `README.md` 入库）；CLI 与 WebUI 自动识别 |
 | `ttscore/` | 纯推理核心：会话管理、模型注册与校验、ONNX 完整性（SHA-256）校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、全量写 WAV） |
-| `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models`） |
+| `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models` / `--auto-schedule`） |
 | `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP + PyAV 编码，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
-| `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 2，可选第 1/2/3 参数分别覆盖） |
-| `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数） |
+| `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 2，可选第 1/2/3 参数分别覆盖；支持 `AUTO_SCHEDULE=1` 开启自动调度） |
+| `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数；支持 `AUTO_SCHEDULE=1` 开启自动调度） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `references/` | 本地参考音频目录（仅 WAV）：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框添加 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
@@ -121,13 +121,14 @@ python-3.13.10-embed-amd64/python.exe ttscli/main.py --download-language-model
 
 ### 3. WebUI
 
-直接双击 `start_webui.bat`（默认以同时推理 2、并发 2 启动；可选第 1 参数为端口，默认 `18080`；可选第 2 参数为同时推理数；可选第 3 参数为并发数。若端口也被占用，可换一个端口）：
+直接双击 `start_webui.bat`（默认以同时推理 2、并发 2 启动；可选第 1 参数为端口，默认 `18080`；可选第 2 参数为同时推理数；可选第 3 参数为并发数；设置环境变量 `AUTO_SCHEDULE=1` 可开启自动调度，默认按请求顺序 FIFO。若端口也被占用，可换一个端口）：
 
 ```bat
 start_webui.bat
 start_webui.bat 18081
 start_webui.bat 18080 3
 start_webui.bat 18080 4 64
+set AUTO_SCHEDULE=1 && start_webui.bat
 ```
 
 > 默认不用 `8080`：若浏览器以前访问过 `http://127.0.0.1:8080` 上的其他 WebUI（如 llama.cpp），其 Service Worker 会从缓存拦截该源，导致看到旧界面并不断请求 `/props`、`/tools` 等接口。可在浏览器开发者工具「应用 → 存储」中清除该源的站点数据，或直接使用脚本默认的 `18080`；另外本服务对未知路径的 404 响应会带 `Clear-Site-Data`，浏览器的旧 Service Worker 在下一次请求后会被自动清理并重载。
@@ -137,6 +138,7 @@ start_webui.bat 18080 4 64
 ```bash
 python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080 \
   --concurrency 2 --workers 2 --resident-models 2
+# 如需批量感知自动模型调度，在末尾追加 --auto-schedule
 ```
 
 > **安全提示**：WebUI 默认仅监听 `127.0.0.1`，且没有鉴权。若用 `--host` 绑定非本机地址（`0.0.0.0`、局域网 IP 等），启动时会打印红色警告但不阻止启动；请自行通过防火墙或带访问控制的反向代理限制访问。
@@ -148,11 +150,12 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 | `--concurrency` | `2` | `1..255` | 最大并发请求数（含正在推理与自动排队的请求）；须 ≥ `--workers`，超出范围或小于 workers 拒绝启动；超过并发数返回 HTTP 429 |
 | `--workers` | `2` | `1..8` | 同时推理的数量（并行执行推理的槽位）；超出范围拒绝启动 |
 | `--resident-models` | `2` | `1..8` | 同时常驻内存的模型数；超出范围拒绝启动 |
+| `--auto-schedule` | 关 | — | 开启批量感知自动模型调度；默认关闭（按请求到达顺序 FIFO 派发） |
 
 - 没有独立的等待队列参数：并发数大于同时推理数时，多出的请求**自动排队**，直到有推理槽位空出；例如 `--workers 1 --concurrency 8` 时 1 个请求推理、其余最多 7 个自动排队，第 9 个请求返回 429。
-- 每个合成请求先校验模型并进入先进先出等待队列；有空闲推理槽位时按模型调度开始执行。
+- 每个合成请求先校验模型并进入有界等待队列；有空闲推理槽位时，默认按**到达顺序（FIFO）**派发；若队首模型当前无法加载（常驻缓存已满且全部在途），会跳过队首、按顺序派发下一个可立即运行的请求，避免空闲槽位空转。
 - 同一模型的请求可在多个槽位并行推理（最多 `--workers` 个）；每个合成请求会占用一个槽位直到响应结束。
-- 多个模型同时有待处理请求时，优先调度**待处理请求数最多**的模型（并列时优先已常驻模型，其次先到者），尽量把该模型的当前队列跑完再换模型；`--resident-models 1` 即单模型批量切换模式。
+- **自动调度（`--auto-schedule`）**：未常驻模型只有在积压数达到 `max(2, --workers)`、或其中最老请求已等待 ≥20 秒时才参与调度（避免为单个请求换模型，同时防止小队列饥饿）；候选按 `积压数 + 等待加权（每 10 秒 +1，上限 +4）+ 常驻偏好 0.5` 降序，并列时先到者优先，尽量把当前模型的队列跑完再切换；若没有任何候选达标（例如启动预热或常驻缓存为空），回退按到达顺序派发队首，保证空闲槽位不空转。`/api/health` 的 `auto_schedule` 字段反映当前模式。
 - 常驻模型缓存按 LRU 管理：需要加载未常驻模型而缓存已满时，只驱逐当前**没有在途请求**的空闲模型（优先驱逐没有等待请求者），不会打断正在推理的请求；若常驻模型全部在途，请求排队等待。
 - 首次切换到某模型需要加载 ONNX 会话，排队请求的等待时间会包含模型加载时间；并发已满时 `POST /api/synthesize` 返回 `429 {"error": ...}`。
 - **启动预热**：服务在开始监听前会用默认模型内部跑一次短文本（`"你好"`）的完整前端+ONNX 推理，若模型支持还会用 0.5 秒合成音跑一次 `reference_encoder`，把默认模型加载进常驻缓存并初始化所有 ONNX 会话；启动日志会打印 `warmup=<秒数>`。预热失败则拒绝启动（打印红色错误）。
@@ -284,7 +287,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 ```
 
 - `seed` 传 `null`（或空字符串）表示随机；省略时默认 `20261225`。
-- `model`：模型 ID 或 `display_name`（如 `"base"`、`"my_voice"`），省略/空字符串使用服务端当前默认模型；未知或校验不通过的模型返回 400。服务端按 `--workers` 同时推理，按 `--resident-models` 常驻模型（LRU 驱逐空闲模型）；多个模型同时有等待请求时优先处理待处理请求数最多的模型（并列时优先已常驻模型，其次先到者）；总并发上限 `--concurrency`（含自动排队的请求），满时返回 429。
+- `model`：模型 ID 或 `display_name`（如 `"base"`、`"my_voice"`），省略/空字符串使用服务端当前默认模型；未知或校验不通过的模型返回 400。服务端按 `--workers` 同时推理，按 `--resident-models` 常驻模型（LRU 驱逐空闲模型）；排队请求默认按到达顺序 FIFO 派发，开启 `--auto-schedule` 后采用批量感知自动调度（见上）；总并发上限 `--concurrency`（含自动排队的请求），满时返回 429。
 - 参考音频克隆：`reference_clips` 为数组（仅 WAV；每项 `pcm16` 为单声道 16-bit little-endian PCM 的 base64，`sample_rate` 默认 44100，`weight` 默认 1 且须为非负有限数字、总和 >0，`name` 仅作标签）；每段最长 30 秒，服务端按权重总和归一化后加权混合声纹；请求体上限 64 MiB。`reference_clips` 为空数组/省略时按 `speaker` 编号合成。为兼容旧客户端仍接受单选字段 `reference_pcm16` + `reference_sample_rate`（可带 `reference_audio` 标签，等价于单段权重 1）。
 - WebUI 服务端只提供 `POST /api/synthesize`（全量 WAV）；已移除 `POST /api/stream`，请求该路径返回 404。
 - WebUI 页面任务队列是前端调度：页面按 `/api/health` 的 `workers` 限制后台同时推理请求数，未排到槽位的任务留在浏览器端「排队中」列表，不占用服务端 `--concurrency`；如其它标签页/客户端占满服务端并发数，请求仍可能收到 429 并作为失败任务显示在「已完成」中。
@@ -298,6 +301,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 ```bash
 python -m ttsserver --host 127.0.0.1 --port 8000
 # 或 Windows 一键脚本：start_api.bat [端口] [API_KEY] [同时推理数] [并发数]
+# 同样支持 --auto-schedule（或先 set AUTO_SCHEDULE=1 再运行脚本）
 ```
 
 常用参数：
@@ -310,6 +314,7 @@ python -m ttsserver --host 127.0.0.1 --port 8000
 | `--speaker` | `0` | `voice` 为 `alloy` / 空串时绑定的说话人 ID 或名称；其它值直接按说话人 ID/名称解析 |
 | `--language` | `auto` | 默认语种；单次请求可用 `language` 覆盖，自动识别排除项可用 `exclude_languages` 覆盖（传 `[]` 重新启用全部语种） |
 | `--concurrency` / `--workers` / `--resident-models` | `2` / `2` / `2` | 与 WebUI 相同的并发数、同时推理数与常驻模型数（范围 `1..255` / `1..8` / `1..8`，且并发数 ≥ 同时推理数）；并发超出推理数时自动排队 |
+| `--auto-schedule` | 关 | 与 WebUI 相同的批量感知自动调度开关；默认关闭，按请求到达顺序 FIFO 派发 |
 | `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | 基础模型与微调模型目录 |
 
 ### 接口
@@ -386,7 +391,7 @@ Path("speech.wav").write_bytes(speech.content)
 - 声码器与 BERT 均为 FP32；量化 / FP16 尚未启用。
 - `tokenizers` 必须 `<1`（见上）。
 - 微调模型需与基础模型架构兼容（`bert_channels` 与基础 BERT `hidden_size` 一致；采样率等以各自 `audio_config.json` 为准）；本轮未提供从微调 checkpoint 导出/打包到 `finetuned/` 的脚本。
-- WebUI 服务端并发数 `--concurrency 1..255`（含正在推理与自动排队的请求）、同时推理数 `--workers 1..8`、常驻模型上限 `--resident-models 1..8`，须满足 `concurrency >= workers`，超出范围拒绝启动；多个不同模型同时请求时需要切换模型，只能等当前在途请求全部结束后才切换/加载，即使仍有空闲推理槽位；模型加载期间持有调度锁，新请求入队会短暂等待；并发满（在途 + 自动排队达到并发数）时返回 429，暂无排队超时或服务端主动取消已入队请求的机制；常驻模型越多内存占用越高。
+- WebUI 服务端并发数 `--concurrency 1..255`（含正在推理与自动排队的请求）、同时推理数 `--workers 1..8`、常驻模型上限 `--resident-models 1..8`，须满足 `concurrency >= workers`，超出范围拒绝启动；多个不同模型同时请求且队首模型无法加载（常驻缓存已满且全部在途）时，FIFO 会跳过队首先派发已常驻模型的请求，但加载新模型仍需等有空闲驻留槽位可驱逐；模型加载期间持有调度锁，新请求入队会短暂等待；并发满（在途 + 自动排队达到并发数）时返回 429，暂无排队超时或服务端主动取消已入队请求的机制；常驻模型越多内存占用越高。
 - **页面任务队列**只在当前页面内存中维护（刷新/关闭即丢失，无跨标签同步）；「已完成」每条结果同时保留 Float32 波形（预览/波形绘制）与 WAV Blob（播放/下载），删除任务才会释放对应内存，累计大量长音频任务会占用较多浏览器内存。
 - **页面同时推理调度**按 `/api/health` 的 `workers` 限制本页后台请求数；前台「合成」始终立即发起并占用一个名额，若服务端槽位已被其它标签页/客户端占满仍可能返回 429，此时该任务以红色失败行出现在「已完成」中；页面「排队中」任务可取消，已在请求中的任务不支持浏览器端中止（浏览器断开后服务端仍会完成当前合成）。
 - **`ttsserver/` OpenAI 兼容服务**仅支持全量合成（无流式、无运行时配置接口，启动参数固定）；参考音频仅接受 base64 PCM WAV；六种 `response_format` 均由内嵌 PyAV 进程内编码，无需外部 ffmpeg 或 lameenc。

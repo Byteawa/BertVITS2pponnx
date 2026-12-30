@@ -47,6 +47,10 @@ DEFAULT_RESIDENT_MODELS = 2
 MAX_RESIDENT_MODELS = 8
 DEFAULT_CONCURRENCY = 2
 MAX_CONCURRENCY = 255
+AUTO_SCHEDULE_AGING_SECONDS = 10.0
+AUTO_SCHEDULE_MAX_AGING = 4
+AUTO_SCHEDULE_MIN_WAIT_BOOST_FOR_UNRESIDENT = 2
+AUTO_SCHEDULE_RESIDENT_BONUS = 0.5
 WARMUP_TEXT = "你好"
 WARMUP_REFERENCE_SECONDS = 0.5
 
@@ -271,6 +275,7 @@ class ConcurrencyFullError(RuntimeError):
 class _Job:
     info: ModelInfo
     key: tuple[str, str]
+    arrived_at: float = field(default_factory=time.monotonic)
     event: threading.Event = field(default_factory=threading.Event)
     synthesizer: WebUISynthesizer | None = None
     error: Exception | None = None
@@ -284,9 +289,16 @@ class WebUIModelManager:
       ``concurrency > workers``, the remaining requests wait automatically until
       an inference slot frees up.
     * At most ``resident_models`` models stay loaded; idle models are evicted LRU.
-    * When several models have waiting requests, the model with the most pending
-      requests runs first (ties prefer an already resident model, then the
-      earliest arrival), so a model's queue drains before switching models.
+    * By default waiting jobs are dispatched in arrival order (FIFO), skipping a
+      head job only when it cannot currently be admitted (e.g. its model needs
+      loading while no resident model is idle).
+    * With ``auto_schedule=True``, unresident models are considered only once
+      their pending count reaches ``max(2, workers)`` or their oldest waiting
+      job has aged >= 20s; candidates rank by ``pending + aging + 0.5 resident
+      bonus`` so batches drain with fewer model switches without starving
+      small queues. If no candidate qualifies (e.g. startup warmup or an empty
+      resident cache), dispatch falls back to arrival order so a free slot
+      never stalls.
     * Requests beyond ``concurrency`` raise ConcurrencyFullError.
     """
 
@@ -299,6 +311,7 @@ class WebUIModelManager:
         workers: int = DEFAULT_WORKERS,
         resident_models: int = DEFAULT_RESIDENT_MODELS,
         concurrency: int = DEFAULT_CONCURRENCY,
+        auto_schedule: bool = False,
     ) -> None:
         if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
             raise ValueError(f"workers must be an integer between 1 and {MAX_WORKERS}, got {workers!r}")
@@ -315,6 +328,8 @@ class WebUIModelManager:
             raise ValueError(
                 f"concurrency ({concurrency}) must be >= workers ({workers})"
             )
+        if type(auto_schedule) is not bool:
+            raise ValueError(f"auto_schedule must be a bool, got {auto_schedule!r}")
         self.base_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else DEFAULT_MODEL_DIR
         self.finetuned_dir = (
             Path(finetuned_dir).expanduser().resolve() if finetuned_dir is not None else FINETUNED_DIR
@@ -322,6 +337,7 @@ class WebUIModelManager:
         self.workers = workers
         self.resident_models = resident_models
         self.concurrency = concurrency
+        self.auto_schedule = auto_schedule
         self._lock = threading.RLock()
         self._waiting: deque[_Job] = deque()
         self._models: OrderedDict[tuple[str, str], WebUISynthesizer] = OrderedDict()
@@ -391,6 +407,7 @@ class WebUIModelManager:
             "concurrency": self.concurrency,
             "workers": self.workers,
             "resident_models": self.resident_models,
+            "auto_schedule": self.auto_schedule,
             "loaded_models": loaded,
             "language_model": {
                 "path": str(DEFAULT_LANGUAGE_MODEL_PATH),
@@ -409,48 +426,92 @@ class WebUIModelManager:
                 remaining.append(job)
         self._waiting = remaining
 
+    def _idle_eviction_candidates_locked(self) -> list[tuple[str, str]]:
+        return [key for key in self._models if self._running_by_model.get(key, 0) == 0]
+
+    def _can_admit_locked(self, key: tuple[str, str], counts: Counter) -> bool:
+        if key in self._models:
+            return True
+        if len(self._models) < self.resident_models:
+            return True
+        return bool(self._idle_eviction_candidates_locked())
+
+    def _admit_locked(self, job: _Job, counts: Counter) -> bool:
+        """Load the model if needed and hand a waiting job to a free worker slot."""
+        target = job.key
+        if target not in self._models:
+            if len(self._models) >= self.resident_models:
+                idle = self._idle_eviction_candidates_locked()
+                without_waiting = [key for key in idle if counts.get(key, 0) == 0]
+                evicted_key = (without_waiting or idle)[0]
+                evicted = self._models.pop(evicted_key)
+                self._running_by_model.pop(evicted_key, None)
+                evicted.close()
+                del evicted
+                gc.collect()
+            try:
+                synthesizer = WebUISynthesizer(target[1])
+            except Exception as exc:  # model failed to load: fail its queued jobs, keep serving others
+                self._fail_waiting_locked(target, exc)
+                return False
+            self._models[target] = synthesizer
+        else:
+            self._models.move_to_end(target)
+        self._waiting.remove(job)
+        self._running += 1
+        self._running_by_model[target] = self._running_by_model.get(target, 0) + 1
+        job.synthesizer = self._models[target]
+        self._last_used_id = target[0]
+        job.event.set()
+        return True
+
     def _dispatch_locked(self) -> None:
-        """Admit waiting jobs into free worker slots while respecting residency and priority."""
+        """Admit waiting jobs into free worker slots using FIFO or auto scheduling."""
         while self._running < self.workers and self._waiting:
             counts = Counter(job.key for job in self._waiting)
             first_index: dict[tuple[str, str], int] = {}
+            oldest_wait: dict[tuple[str, str], float] = {}
             for index, job in enumerate(self._waiting):
                 first_index.setdefault(job.key, index)
-            target = min(
-                counts,
-                key=lambda key: (
-                    -counts[key],
+                wait = time.monotonic() - job.arrived_at
+                oldest_wait[job.key] = max(oldest_wait.get(job.key, 0.0), wait)
+
+            if self.auto_schedule:
+                boost = {
+                    key: min(AUTO_SCHEDULE_MAX_AGING, int(wait // AUTO_SCHEDULE_AGING_SECONDS))
+                    for key, wait in oldest_wait.items()
+                }
+                threshold = max(2, self.workers)
+                candidates = [
+                    key for key in counts
+                    if key in self._models
+                    or counts[key] >= threshold
+                    or boost[key] >= AUTO_SCHEDULE_MIN_WAIT_BOOST_FOR_UNRESIDENT
+                ]
+                if not candidates:
+                    # Liveness fallback: never leave a free slot with no admissible
+                    # job (e.g. startup warmup or a single request on an empty cache).
+                    candidates = list(counts)
+                candidates.sort(key=lambda key: (
+                    -(counts[key] + boost[key] + (AUTO_SCHEDULE_RESIDENT_BONUS if key in self._models else 0.0)),
                     0 if key in self._models else 1,
                     first_index[key],
-                ),
-            )
-            if target not in self._models:
-                if len(self._models) >= self.resident_models:
-                    idle = [key for key in self._models if self._running_by_model.get(key, 0) == 0]
-                    if not idle:
-                        return
-                    without_waiting = [key for key in idle if counts.get(key, 0) == 0]
-                    evicted_key = (without_waiting or idle)[0]
-                    evicted = self._models.pop(evicted_key)
-                    self._running_by_model.pop(evicted_key, None)
-                    evicted.close()
-                    del evicted
-                    gc.collect()
-                try:
-                    synthesizer = WebUISynthesizer(target[1])
-                except Exception as exc:  # model failed to load: fail its queued jobs, keep serving others
-                    self._fail_waiting_locked(target, exc)
-                    continue
-                self._models[target] = synthesizer
+                ))
+                job = None
+                for key in candidates:
+                    if not self._can_admit_locked(key, counts):
+                        continue
+                    job = next(j for j in self._waiting if j.key == key)
+                    break
             else:
-                self._models.move_to_end(target)
-            job = next(job for job in self._waiting if job.key == target)
-            self._waiting.remove(job)
-            self._running += 1
-            self._running_by_model[target] = self._running_by_model.get(target, 0) + 1
-            job.synthesizer = self._models[target]
-            self._last_used_id = target[0]
-            job.event.set()
+                job = next(
+                    (j for j in self._waiting if self._can_admit_locked(j.key, counts)),
+                    None,
+                )
+
+            if job is None:
+                return
+            self._admit_locked(job, counts)
 
     @contextmanager
     def use(self, name: str | None = None) -> Iterator[tuple[str, WebUISynthesizer]]:

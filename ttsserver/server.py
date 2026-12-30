@@ -269,6 +269,7 @@ def build_service(args: argparse.Namespace) -> SpeechService:
         workers=args.workers,
         resident_models=args.resident_models,
         concurrency=args.concurrency,
+        auto_schedule=args.auto_schedule,
     )
     return SpeechService(
         manager,
@@ -313,6 +314,8 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"Resident models (default {DEFAULT_RESIDENT_MODELS})")
     parser.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY,
                         help=f"Maximum concurrent requests including auto-queued ones (must be >= workers, default {DEFAULT_CONCURRENCY})")
+    parser.add_argument("--auto-schedule", action="store_true",
+                        help="Enable batch-aware automatic model scheduling instead of arrival-order (FIFO) dispatch")
     args = parser.parse_args(argv)
 
     try:
@@ -333,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
         f"[API] Serving http://{args.host}:{args.port}/v1 "
         f"(default_model={service.manager.default_id}, speaker={service.default_voice}, "
         f"language={service.language}, concurrency={args.concurrency}, workers={args.workers}, "
-        f"warmup={warmup_seconds:.2f}s)",
+        f"auto_schedule={'on' if args.auto_schedule else 'off'}, warmup={warmup_seconds:.2f}s)",
         flush=True,
     )
     print(f"[API] response_format: mp3 (default), opus, aac, flac, wav, pcm; api_key={'set' if service.api_key else 'disabled'}", flush=True)
