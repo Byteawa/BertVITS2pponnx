@@ -6,8 +6,9 @@
 
 - 纯 ONNX Runtime 推理链路、多段 WAV 参考音频克隆、基础/微调模型切换与注册校验
 - ONNX 缺失拒绝启动 / SHA-256 不符红色警告继续；语言识别模型警告回退 + 显式下载参数
-- 有界并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models`）、启动前 ONNX 预热
+- 有界并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models`）、默认 FIFO 派发 + 可选 `--auto-schedule`、启动前 ONNX 预热
 - OpenAI 兼容 `/v1` 服务（PyAV 编码六格式，默认 mp3；非本机绑定强制 `--api-key`）
+- WebUI 中英双语界面（顶栏 `中 / EN` 切换，选择持久化到 `localStorage`）
 - 精确版本锁 [requirements.lock.txt](requirements.lock.txt)
 
 ## P1 · 稳定性与护栏
@@ -23,7 +24,7 @@
   - 完整性校验（临时目录造 6 个假 ONNX：缺失拒绝 / 单字节篡改仅警告 / 微调本地覆盖不按基础哈希判定）
   - `/v1` 协议字段（默认值、边界、未知字段拒绝、权重与参考音频校验、错误体结构）
   - PyAV 六格式编码（容器头、mime、采样率、时长近似）
-  - 并发调度（注入假 synthesizer 绕过 ORT：并发上限、自动排队、LRU 驱逐、按待处理数优先、异常唤醒）
+  - 并发调度（注入假 synthesizer 绕过 ORT：并发上限、自动排队、LRU 驱逐、默认 FIFO 与队首阻塞跳过、`--auto-schedule` 的积压阈值/等待加权/liveness 回退、异常唤醒）
   - HTTP 集成（临时端口：health 字段、401 / 404 / 429、`/v1/models` 结构）
   - 真实推理慢测默认跳过，`-m slow` 显式开启
 - **唯一生产代码改动**：给 `WebUIModelManager._dispatch_locked` 构造 `WebUISynthesizer` 处留可注入 factory（约 2–3 行）。
@@ -42,9 +43,31 @@
 - **验收**：`--intra-op-num-threads N` 生效；安装兼容 GPU 包后 `--providers` 可切换；默认值与现有行为一致。
 
 ### 5. FP16 / 量化 / GPU 后端
-- **现状**：6 个 ONNX 均为 FP32，合计约 1.2 GB（其中 `bert.onnx` 873 MB）。
-- **方案**：在父项目导出阶段产出 FP16 或量化分片，维护独立的哈希表与加载选项；配合 P2-4 的 providers 参数。
-- **验收**：给出内存/显存与 RTF 对比数据，音质无显著退化。
+
+- **现状**：6 个 ONNX 全部为 FP32 权重、opset 20、纯标准算子，合计约 1.2 GB（其中 `bert.onnx` 915 MB、`flow.onnx` 158 MB、`dec.onnx` 101 MB、`enc_p.onnx` 52 MB、`dp.onnx` 16 MB、`reference_encoder.onnx` 2.5 MB）。`ttscore/integrity.py` 只内置这 6 个 FP32 文件的 SHA-256，量化后哈希必然不符（当前仅红色警告并继续，不会拒绝启动）。
+
+- **理论量化抗性（从最抗到最不抗）**：
+
+  | 分片 | 结构特征 | 抗性 | 原因 |
+  |---|---|---|---|
+  | `bert.onnx` | 14 层 Transformer，84 个 MatMul；`tok_embeddings` 239.5 MB（26%）+ 其余约 675 MB 线性权重 | **高** | 判别式语义特征，输出经 token→音素池化后只作为 1024 维条件；无采样/自回归放大，权重冗余大。主要风险是 embedding 与 `IsNaN`/`Where` 掩码边界 |
+  | `enc_p.onnx` | 12 层 Transformer + 卷积 MLP，75 MatMul / 25 Conv | **中** | 输出先验 `m_p`、`logs_p`，其中 `logs_p` 经 `exp` 乘噪声，量化偏差会被指数放大，但模型小、无长链累积 |
+  | `flow.onnx` | 4 层 residual coupling flow + AdaLN-Zero，168 MatMul / 56 Conv | **中偏低** | 逐层 affine 变换的误差直接叠加到隐变量 `z` 并送入声码器，无纠错机制；int8 易带来底噪与音色漂移 |
+  | `dec.onnx` | DAC/Oobleck 风格上采样声码器，33 Conv + 5 ConvTranspose，37 组 `ReduceL2`/`Div`/`Sigmoid` 在线权重归一化 | **低** | 直接输出 44.1 kHz 波形且含大核转置卷积（最大单层 42.5 MB `[1152,576,16]`），高频细节对权重量化敏感，int8 容易出金属声/伪影；权重归一化叠加量化会进一步失真 |
+  | `dp.onnx` | 确定性时长头 + 2 层随机分支 flow，含 `Exp`/`Ceil`，15.8 MB | **低（但无需量化）** | `exp` + `ceil` 把小误差放大为帧数跳变，直接改变音素时长与对齐节奏；体积仅 16 MB，量化收益可忽略 |
+  | `reference_encoder.onnx` | 2 Conv + 7 MatMul，输出 512 维声纹 `g`，2.5 MB | **最低（禁止量化）** | `g` 作为全局条件注入全部下游 AdaLN/卷积，微小偏差会被整条链路放大；体积仅 2.5 MB，毫无收益 |
+
+- **推荐落地路径（分层混合精度）**：
+  1. **先做无损前置折叠**：`dec.onnx` 当前保留了 PyTorch weight normalization 的 `parametrizations.weight.original0/original1` + `ReduceL2`/`Div`。在父项目导出前用 `torch.nn.utils.parametrize.remove_parametrizations` 折叠为单一 Conv 权重，能同时改善 FP16/int8 的数值稳定性与 ORT 算子匹配。
+  2. **`bert.onnx` 优先量化（收益最大、风险最低）**：
+     - FP16 全图转换：915 MB → 约 458 MB，音质几乎无损；
+     - 或 `onnxruntime.quantization.quantize_dynamic` 量化 MatMul 权重为 int8（约 675 MB → 170 MB），embedding 单独转 FP16（239.5 MB → 120 MB），合计约 290 MB，减重约 68%；注意 `quantize_dynamic` 不会处理 `Gather` 的 embedding 权重，需单独转换；
+     - 更激进可只对 `bert` 做带校准集的静态 QDQ int8（权重+激活全 int8），CPU 上 MatMul 才有实际加速。
+  3. **`enc_p` / `flow` / `dec` 只考虑 FP16，不做 int8**：体积减半，音质风险可控；纯 CPU（尤其无 AVX-512 FP16）上 FP16 可能只省内存而不加速，甚至因插入 `Cast` 变慢，收益需实测。若一定要 int8，须逐分片做 A/B 听测后再决定是否纳入。
+  4. **`dp` / `reference_encoder` 保持 FP32**：合计 18 MB，不参与量化。
+  5. **哈希与加载配套**：扩展 `ttscore/integrity.py` 与 `ttscore/sessions.py`，支持按量化变体命名/清单登记独立 SHA-256（例如 `bert.fp16.onnx` 或 `quantized/<variant>.json`），避免量化模型每次启动爆红；配合 P2-4 的 `providers` 参数，在 GPU 上启用 FP16 加速。
+
+- **验收**：给出各分片的体积、加载耗时、RTF、内存/显存对比，以及固定文本 + 固定随机种子的 FP32 对照组 A/B 听测（重点检查长句、多音字、参考音频克隆与静音段底噪），音质无显著退化后方可设为可选加载项，默认仍用 FP32。
 
 ## P3 · 工程化与分发
 
