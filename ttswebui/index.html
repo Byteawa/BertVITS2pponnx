@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>BertVITS2pp ONNX 合成</title>
+  <title data-i18n="title">BertVITS2pp ONNX 合成</title>
   <style>
     :root {
       color-scheme: light;
@@ -286,18 +286,22 @@
       </span>
       <div class="brand-text">
         <div class="brand-name">BertVITS2pp <span class="brand-tag">ONNX</span></div>
-        <div class="brand-sub">纯 ONNX Runtime 推理，长文本按 75 字上限强制切句，逐句合成</div>
+        <div class="brand-sub" data-i18n="brand.sub">纯 ONNX Runtime 推理，长文本按 75 字上限强制切句，逐句合成</div>
       </div>
     </div>
     <div class="topbar-right">
-      <div class="seg theme-seg" role="group" aria-label="主题切换">
-        <button type="button" class="icon-only active" data-theme-mode="system" aria-pressed="true" aria-label="跟随系统" title="跟随系统">
+      <div class="seg lang-seg" role="group" data-i18n-aria="aria.lang" aria-label="界面语言">
+        <button type="button" data-lang="zh" aria-pressed="true" title="中文">中</button>
+        <button type="button" data-lang="en" aria-pressed="false" title="English">EN</button>
+      </div>
+      <div class="seg theme-seg" role="group" data-i18n-aria="aria.theme" aria-label="主题切换">
+        <button type="button" class="icon-only active" data-theme-mode="system" aria-pressed="true" data-i18n-aria="aria.theme.system" data-i18n-title="aria.theme.system" aria-label="跟随系统" title="跟随系统">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
         </button>
-        <button type="button" class="icon-only" data-theme-mode="light" aria-pressed="false" aria-label="浅色" title="浅色">
+        <button type="button" class="icon-only" data-theme-mode="light" aria-pressed="false" data-i18n-aria="aria.theme.light" data-i18n-title="aria.theme.light" aria-label="浅色" title="浅色">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
-        <button type="button" class="icon-only" data-theme-mode="dark" aria-pressed="false" aria-label="深色" title="深色">
+        <button type="button" class="icon-only" data-theme-mode="dark" aria-pressed="false" data-i18n-aria="aria.theme.dark" data-i18n-title="aria.theme.dark" aria-label="深色" title="深色">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
       </div>
@@ -312,34 +316,34 @@
     <div class="col-main stack">
       <section class="card">
         <div class="card-title">
-          <span class="grow">合成文本</span>
+          <span class="grow" data-i18n="text.title">合成文本</span>
           <span class="faint small num" id="char-count">0 字</span>
         </div>
-        <textarea id="text" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
+        <textarea id="text" data-i18n-placeholder="text.placeholder" placeholder="输入要合成的文本…">你好，欢迎使用语音合成。今天天气不错！</textarea>
         <div class="action-bar">
           <span class="grow"></span>
-          <button id="add-queue" class="btn soft lg" type="button" title="按当前文本与参数加入队列（合成进行中也可添加）">加入队列</button>
-          <button id="synth" class="btn primary lg" type="button">合成</button>
+          <button id="add-queue" class="btn soft lg" type="button" data-i18n="btn.addQueue" data-i18n-title="btn.addQueue.title" title="按当前文本与参数加入队列（合成进行中也可添加）">加入队列</button>
+          <button id="synth" class="btn primary lg" type="button" data-i18n="btn.synth">合成</button>
         </div>
         <div class="notice" id="notice" style="display:none"></div>
       </section>
 
       <section class="card ref-card">
         <div class="card-title">
-          <span class="grow">参考音频（声线克隆）</span>
-          <span class="chip">仅 WAV · 可多段</span>
+          <span class="grow" data-i18n="ref.title">参考音频（声线克隆）</span>
+          <span class="chip" data-i18n="ref.chip">仅 WAV · 可多段</span>
         </div>
         <div class="ref-tools">
           <label class="btn sm file-btn" for="reference-audio">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
-            添加 WAV
+            <span data-i18n="ref.add">添加 WAV</span>
             <input id="reference-audio" class="sr-input" type="file" accept=".wav,audio/wav" multiple>
           </label>
-          <select id="reference-select" class="select" aria-label="从 references 添加已有参考音频">
+          <select id="reference-select" class="select" data-i18n-aria="ref.select.aria" aria-label="从 references 添加已有参考音频">
             <option value="">从 references 添加已有 WAV…</option>
           </select>
-          <button id="refresh-references" class="btn sm ghost" type="button" title="刷新 references 列表">刷新</button>
-          <button id="clear-reference" class="btn sm ghost" type="button" style="display:none">清空</button>
+          <button id="refresh-references" class="btn sm ghost" type="button" data-i18n="ref.refresh" data-i18n-title="ref.refresh.title" title="刷新 references 列表">刷新</button>
+          <button id="clear-reference" class="btn sm ghost" type="button" style="display:none" data-i18n="ref.clear">清空</button>
         </div>
         <div id="reference-list" class="ref-list"></div>
         <div class="hint" id="reference-notice">仅支持 WAV 参考音频，可添加多段（每段建议 3~10 秒，最长 30 秒），按权重混合声纹；未添加时使用右侧的 speaker 编号。</div>
@@ -351,32 +355,32 @@
           <span id="time" class="time">00:00.0 / 00:00.0</span>
           <span id="play-state" class="play-state">就绪</span>
         </div>
-        <canvas id="waveform" class="waveform" aria-label="音频波形"></canvas>
-        <input id="seek" class="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+        <canvas id="waveform" class="waveform" data-i18n-aria="aria.waveform" aria-label="音频波形"></canvas>
+        <input id="seek" class="seek" type="range" min="0" max="1000" step="1" value="0" data-i18n-aria="aria.seek" aria-label="播放进度">
         <div class="result-foot">
           <div id="metrics" class="metrics"></div>
           <a id="download" class="btn sm" download="synthesis.wav" style="display:none">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
-            下载 WAV
+            <span data-i18n="download.wav">下载 WAV</span>
           </a>
         </div>
       </section>
 
       <section class="card queue-card" id="queue-card">
         <div class="card-title">
-          <span class="grow">合成任务</span>
+          <span class="grow" data-i18n="tasks.title">合成任务</span>
           <span class="hint" id="queue-hint">同时推理数读取中…</span>
         </div>
         <div class="queue-grid">
           <div class="queue-panel">
-            <div class="job-sec-head"><span class="dot ok"></span><span>已完成</span><span class="count" id="count-done">0</span></div>
+            <div class="job-sec-head"><span class="dot ok"></span><span data-i18n="done">已完成</span><span class="count" id="count-done">0</span></div>
             <div class="job-list" id="list-done"></div>
           </div>
           <div class="queue-panel wait">
-            <div class="job-sec-head"><span class="dot run"></span><span>合成中</span><span class="count" id="count-running">0</span></div>
+            <div class="job-sec-head"><span class="dot run"></span><span data-i18n="running">合成中</span><span class="count" id="count-running">0</span></div>
             <div class="job-list" id="list-running"></div>
             <div class="job-sub">
-              <div class="job-sec-head"><span class="dot warn"></span><span>排队中</span><span class="count" id="count-queued">0</span></div>
+              <div class="job-sec-head"><span class="dot warn"></span><span data-i18n="queued">排队中</span><span class="count" id="count-queued">0</span></div>
               <div class="job-list" id="list-queued"></div>
             </div>
           </div>
@@ -388,10 +392,10 @@
       <div class="side-inner stack">
         <section class="card stack">
           <div class="field">
-            <label for="model">模型（基础 / 微调）</label>
+            <label for="model" data-i18n="model.label">模型（基础 / 微调）</label>
             <div class="row">
-              <select id="model" class="select grow" aria-label="选择模型"></select>
-              <button id="refresh-models" class="btn icon" type="button" title="刷新模型列表" aria-label="刷新模型列表">
+              <select id="model" class="select grow" data-i18n-aria="model.aria" aria-label="选择模型"></select>
+              <button id="refresh-models" class="btn icon" type="button" data-i18n-title="model.refresh.title" data-i18n-aria="model.refresh.title" title="刷新模型列表" aria-label="刷新模型列表">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
               </button>
             </div>
@@ -418,10 +422,10 @@
 
         <section class="card stack">
           <div class="card-title" style="margin-bottom:0">
-            <span class="grow">合成参数</span>
-            <button id="reset-params" class="btn ghost sm" type="button" title="恢复默认参数">
+            <span class="grow" data-i18n="params.title">合成参数</span>
+            <button id="reset-params" class="btn ghost sm" type="button" data-i18n-title="params.reset.title" title="恢复默认参数">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-              重置
+              <span data-i18n="params.reset">重置</span>
             </button>
           </div>
           <div class="grid-2">
@@ -429,35 +433,35 @@
             <div class="field"><label for="noise-scale-w">noise_scale_w</label><input id="noise-scale-w" class="input" type="number" step="0.05" min="0" value="0.8"></div>
             <div class="field"><label for="length-scale">length_scale</label><input id="length-scale" class="input" type="number" step="0.05" min="0.1" value="1.0"></div>
             <div class="field"><label for="sdp-ratio">sdp_ratio</label><input id="sdp-ratio" class="input" type="number" step="0.05" min="0" max="1" value="0.5"></div>
-            <div class="field"><label for="seed">seed（留空随机）</label><input id="seed" class="input" type="number" value="20261225"></div>
-            <div class="field"><label for="max-chars">切分字数（≤75）</label><input id="max-chars" class="input" type="number" min="1" max="75" value="75"></div>
-            <div class="field"><label for="sentence-pause">句间停顿 (s)</label><input id="sentence-pause" class="input" type="number" step="0.05" min="0" value="0.2"></div>
-            <div class="field"><label for="clause-pause">分句停顿 (s)</label><input id="clause-pause" class="input" type="number" step="0.05" min="0" value="0.1"></div>
+            <div class="field"><label for="seed" data-i18n="seed.label">seed（留空随机）</label><input id="seed" class="input" type="number" value="20261225"></div>
+            <div class="field"><label for="max-chars" data-i18n="maxChars.label">切分字数（≤75）</label><input id="max-chars" class="input" type="number" min="1" max="75" value="75"></div>
+            <div class="field"><label for="sentence-pause" data-i18n="sentencePause.label">句间停顿 (s)</label><input id="sentence-pause" class="input" type="number" step="0.05" min="0" value="0.2"></div>
+            <div class="field"><label for="clause-pause" data-i18n="clausePause.label">分句停顿 (s)</label><input id="clause-pause" class="input" type="number" step="0.05" min="0" value="0.1"></div>
           </div>
         </section>
 
-        <section class="card param-help" aria-label="合成参数说明">
+        <section class="card param-help" data-i18n-aria="paramHelp.aria" aria-label="合成参数说明">
           <details class="param-details">
             <summary>
-              <span class="grow param-summary-title">参数说明</span>
-              <span class="hint">各参数的作用与默认值</span>
+              <span class="grow param-summary-title" data-i18n="paramHelp.title">参数说明</span>
+              <span class="hint" data-i18n="paramHelp.sub">各参数的作用与默认值</span>
             </summary>
             <dl class="param-help-list">
             <div class="param-help-item">
-              <dt>noise_scale<span class="chip">默认 0.6</span></dt>
-              <dd>声学先验分布的采样噪声强度，影响音色与语调的自然起伏。调大语气更富变化、过大可能发糊失真；调小更平稳克制。</dd>
+              <dt>noise_scale<span class="chip" data-i18n="paramHelp.default" data-i18n-values='{"value":"0.6"}'>默认 0.6</span></dt>
+              <dd data-i18n="paramHelp.noise_scale">声学先验分布的采样噪声强度，影响音色与语调的自然起伏。调大语气更富变化、过大可能发糊失真；调小更平稳克制。</dd>
             </div>
             <div class="param-help-item">
-              <dt>noise_scale_w<span class="chip">默认 0.8</span></dt>
-              <dd>时长预测（SDP）的采样噪声强度，影响语速与节奏的波动。调大长短快慢变化更明显；调小节奏更均匀。</dd>
+              <dt>noise_scale_w<span class="chip" data-i18n="paramHelp.default" data-i18n-values='{"value":"0.8"}'>默认 0.8</span></dt>
+              <dd data-i18n="paramHelp.noise_scale_w">时长预测（SDP）的采样噪声强度，影响语速与节奏的波动。调大长短快慢变化更明显；调小节奏更均匀。</dd>
             </div>
             <div class="param-help-item">
-              <dt>length_scale<span class="chip">默认 1.0</span></dt>
-              <dd>整体语速缩放：1.0 为正常语速，大于 1 变慢，小于 1 变快；数值按比例放大或缩短总时长（需大于 0）。</dd>
+              <dt>length_scale<span class="chip" data-i18n="paramHelp.default" data-i18n-values='{"value":"1.0"}'>默认 1.0</span></dt>
+              <dd data-i18n="paramHelp.length_scale">整体语速缩放：1.0 为正常语速，大于 1 变慢，小于 1 变快；数值按比例放大或缩短总时长（需大于 0）。</dd>
             </div>
             <div class="param-help-item">
-              <dt>sdp_ratio<span class="chip">默认 0.5</span></dt>
-              <dd>随机时长分支与确定性时长分支的混合比例（0~1）。调大停顿与节奏更随机多变；调小更接近固定节奏、输出更稳定。</dd>
+              <dt>sdp_ratio<span class="chip" data-i18n="paramHelp.default" data-i18n-values='{"value":"0.5"}'>默认 0.5</span></dt>
+              <dd data-i18n="paramHelp.sdp_ratio">随机时长分支与确定性时长分支的混合比例（0~1）。调大停顿与节奏更随机多变；调小更接近固定节奏、输出更稳定。</dd>
               </div>
             </dl>
           </details>
@@ -472,9 +476,9 @@
     <span class="item"><span class="dot" id="status-dot"></span><span id="status">就绪</span></span>
     <span class="grow"></span>
     <span class="item"><span class="dot" id="health-dot"></span><span id="health-state">连接中…</span></span>
-    <span class="item">并发 <b id="health-concurrency">-</b></span>
-    <span class="item">常驻模型 <b id="health-resident">-</b></span>
-    <span class="item">同时推理 <b id="health-workers">-</b></span>
+    <span class="item"><span data-i18n="foot.concurrency">并发</span> <b id="health-concurrency">-</b></span>
+    <span class="item"><span data-i18n="foot.resident">常驻模型</span> <b id="health-resident">-</b></span>
+    <span class="item"><span data-i18n="foot.workers">同时推理</span> <b id="health-workers">-</b></span>
   </div>
 </footer>
 
@@ -482,6 +486,214 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+
+/* ---------- 中英双语：界面文案与动态提示统一走词条字典 ---------- */
+const I18N = {
+  zh: {
+    'title': 'BertVITS2pp ONNX 合成',
+    'brand.sub': '纯 ONNX Runtime 推理，长文本按 75 字上限强制切句，逐句合成',
+    'aria.theme': '主题切换', 'aria.theme.system': '跟随系统', 'aria.theme.light': '浅色', 'aria.theme.dark': '深色',
+    'aria.lang': '界面语言', 'aria.waveform': '音频波形', 'aria.seek': '播放进度',
+    'text.title': '合成文本', 'text.placeholder': '输入要合成的文本…',
+    'btn.addQueue': '加入队列', 'btn.addQueue.title': '按当前文本与参数加入队列（合成进行中也可添加）',
+    'btn.synth': '合成', 'btn.synth.running': '合成中…',
+    'ref.title': '参考音频（声线克隆）', 'ref.chip': '仅 WAV · 可多段', 'ref.add': '添加 WAV',
+    'ref.select.aria': '从 references 添加已有参考音频',
+    'ref.select.placeholder': '从 references 添加已有 WAV…',
+    'ref.refresh': '刷新', 'ref.refresh.title': '刷新 references 列表', 'ref.clear': '清空',
+    'ref.notice.default': '仅支持 WAV 参考音频，可添加多段（每段建议 3~10 秒，最长 30 秒），按权重混合声纹；未添加时使用右侧的 speaker 编号。',
+    'ref.decoding': '正在解码参考音频…（已完成 {ready}/{total}）',
+    'ref.decodeFailed': '参考音频「{name}」解码失败：{error}',
+    'ref.added': '已添加 {count} 段 WAV 参考音频（共 {seconds} 秒）：按权重混合声纹，权重会自动归一化。',
+    'ref.unknownError': '未知错误', 'ref.seconds': '{seconds} 秒', 'ref.trimmed': '（已截取前 30 秒）',
+    'ref.decodingShort': '解码中…', 'ref.decodeFailedShort': '解码失败', 'ref.weight': '权重',
+    'ref.weightAria': '参考音频权重：{name}', 'ref.remove': '移除',
+    'ref.wavOnly': '只支持 WAV 参考音频：已忽略「{name}」',
+    'ref.duplicate': '「{name}」已在参考音频列表中',
+    'ref.selectPlaceholderCount': '从 references 添加已有 WAV（{count} 个）…',
+    'ref.selectEmpty': 'references 目录暂无 WAV 参考音频',
+    'play': '▶ 播放', 'pause': '⏸ 暂停', 'ready': '就绪', 'play.playing': '播放中',
+    'play.paused': '已暂停', 'play.click': '点击播放', 'play.ended': '播放结束',
+    'download.wav': '下载 WAV',
+    'tasks.title': '合成任务', 'queue.loading': '同时推理数读取中…',
+    'done': '已完成', 'running': '合成中', 'queued': '排队中',
+    'model.label': '模型（基础 / 微调）', 'model.aria': '选择模型',
+    'model.refresh.title': '刷新模型列表', 'model.loading': '正在读取模型列表…',
+    'params.title': '合成参数', 'params.reset.title': '恢复默认参数', 'params.reset': '重置',
+    'seed.label': 'seed（留空随机）', 'maxChars.label': '切分字数（≤75）',
+    'sentencePause.label': '句间停顿 (s)', 'clausePause.label': '分句停顿 (s)',
+    'paramHelp.aria': '合成参数说明', 'paramHelp.title': '参数说明', 'paramHelp.sub': '各参数的作用与默认值',
+    'paramHelp.default': '默认 {value}',
+    'paramHelp.noise_scale': '声学先验分布的采样噪声强度，影响音色与语调的自然起伏。调大语气更富变化、过大可能发糊失真；调小更平稳克制。',
+    'paramHelp.noise_scale_w': '时长预测（SDP）的采样噪声强度，影响语速与节奏的波动。调大长短快慢变化更明显；调小节奏更均匀。',
+    'paramHelp.length_scale': '整体语速缩放：1.0 为正常语速，大于 1 变慢，小于 1 变快；数值按比例放大或缩短总时长（需大于 0）。',
+    'paramHelp.sdp_ratio': '随机时长分支与确定性时长分支的混合比例（0~1）。调大停顿与节奏更随机多变；调小更接近固定节奏、输出更稳定。',
+    'foot.concurrency': '并发', 'foot.resident': '常驻模型', 'foot.workers': '同时推理',
+    'health.connecting': '连接中…', 'health.ok': '服务正常', 'health.down': '服务未连接',
+    'metrics': '合成耗时 {elapsed} s · 音频 {duration} s · RTF {rtf}（{speed}× 实时）{modelPart}',
+    'metrics.model': ' · 模型 {label}',
+    'status.synthesizing': '合成中… {elapsed} s', 'status.failed': '失败',
+    'status.allDone': '全部任务已完成', 'status.taskFailed': '任务失败',
+    'status.doneSeconds': '完成：{seconds} 秒', 'status.synth': '合成中…',
+    'status.started': '已开始合成：任务 #{id}', 'status.queued': '已加入队列：第 {pos} 位',
+    'status.notQueued': '未加入任务',
+    'request.failed': '请求失败', 'emptyText': '（空文本）', 'model.brackets': '{display}（{id}）',
+    'jobs.noRunning': '暂无合成中的任务', 'jobs.noQueued': '暂无排队任务', 'jobs.noDone': '暂无已完成任务',
+    'jobs.model': '模型 {label}', 'jobs.elapsed': '用时 ', 'jobs.running': '合成中…', 'jobs.waiting': '等待空闲并行槽位',
+    'jobs.cancel': '取消', 'jobs.failed': '失败：{error}', 'jobs.audio': '音频 {duration} s',
+    'jobs.time': '耗时 {elapsed} s', 'jobs.download': '下载', 'jobs.delete': '删除',
+    'err.emptyInput': '请输入待合成文本。',
+    'err.decodeFailedRemove': '参考音频「{name}」解码失败：{error}，请移除后重试。',
+    'err.stillDecoding': '参考音频「{name}」仍在解码，请稍候。',
+    'err.weightsNonNeg': '参考音频权重必须是非负数字。',
+    'err.weightsSum': '参考音频权重之和必须大于 0。',
+    'speakers.count': '共 {count} 个说话人', 'speakers.list': '共 {count} 个说话人：{names}',
+    'model.builtin': '内置基础模型', 'model.finetuned': '微调模型',
+    'model.invalidDirs': '（另有 {count} 个无效目录，详见 /api/models）',
+    'model.loadFailed': '模型列表读取失败：{error}',
+    'warn.lm.missing': '语言识别模型缺失：{path}。language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。请运行 python ttscli/main.py --download-language-model 下载并校验完整版。',
+    'warn.lm.mismatch': '语言识别模型 SHA-256 校验失败：{path}。已拒绝使用该文件，language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。请运行 python ttscli/main.py --download-language-model 重新下载。',
+    'warn.onnx.item': '{file}（期望 {expected}，实际 {actual}）',
+    'warn.onnx': '模型 ONNX 文件 SHA-256 校验失败：{detail}。仅警告，服务继续使用这些文件。',
+    'queue.hint': '本页同时推理 {count} 个（来自服务 --workers，超出自动排队）',
+    'queue.hintDown': '本页同时推理 {count} 个（服务未连接）',
+    'char.count': '{count} 字',
+    'server.ref.notSupported': '当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。',
+    'server.ref.ready': '已启用参考音频克隆：仅支持 WAV，可上传或从 references 目录添加多段参考音频并按权重混合声纹；未添加时使用 speaker 编号。'
+  },
+  en: {
+    'title': 'BertVITS2pp ONNX Synthesis',
+    'brand.sub': 'Pure ONNX Runtime inference · long text split at 75 chars, synthesized segment by segment',
+    'aria.theme': 'Theme', 'aria.theme.system': 'System', 'aria.theme.light': 'Light', 'aria.theme.dark': 'Dark',
+    'aria.lang': 'Interface language', 'aria.waveform': 'Audio waveform', 'aria.seek': 'Playback progress',
+    'text.title': 'Synthesis text', 'text.placeholder': 'Enter text to synthesize…',
+    'btn.addQueue': 'Add to queue', 'btn.addQueue.title': 'Snapshot current text and parameters and enqueue (available while synthesizing)',
+    'btn.synth': 'Synthesize', 'btn.synth.running': 'Synthesizing…',
+    'ref.title': 'Reference audio (voice cloning)', 'ref.chip': 'WAV only · multiple clips', 'ref.add': 'Add WAV',
+    'ref.select.aria': 'Add existing reference audio from references',
+    'ref.select.placeholder': 'Add existing WAV from references…',
+    'ref.refresh': 'Refresh', 'ref.refresh.title': 'Refresh references list', 'ref.clear': 'Clear',
+    'ref.notice.default': 'WAV reference audio only; multiple clips allowed (3–10 s recommended, max 30 s each). Speaker embeddings are blended by weight; without clips, the speaker ID on the right is used.',
+    'ref.decoding': 'Decoding reference audio… ({ready}/{total} done)',
+    'ref.decodeFailed': 'Failed to decode reference "{name}": {error}',
+    'ref.added': 'Added {count} WAV clip(s) ({seconds} s total): embeddings are blended by weight and normalized automatically.',
+    'ref.unknownError': 'Unknown error', 'ref.seconds': '{seconds} s', 'ref.trimmed': ' (first 30 s kept)',
+    'ref.decodingShort': 'Decoding…', 'ref.decodeFailedShort': 'Decode failed', 'ref.weight': 'Weight',
+    'ref.weightAria': 'Reference weight: {name}', 'ref.remove': 'Remove',
+    'ref.wavOnly': 'WAV reference audio only: ignored "{name}"',
+    'ref.duplicate': '"{name}" is already in the reference list',
+    'ref.selectPlaceholderCount': 'Add existing WAV from references ({count})…',
+    'ref.selectEmpty': 'No WAV reference audio in references/',
+    'play': '▶ Play', 'pause': '⏸ Pause', 'ready': 'Ready', 'play.playing': 'Playing',
+    'play.paused': 'Paused', 'play.click': 'Click to play', 'play.ended': 'Playback ended',
+    'download.wav': 'Download WAV',
+    'tasks.title': 'Synthesis tasks', 'queue.loading': 'Loading worker count…',
+    'done': 'Completed', 'running': 'Running', 'queued': 'Queued',
+    'model.label': 'Model (base / fine-tuned)', 'model.aria': 'Select model',
+    'model.refresh.title': 'Refresh model list', 'model.loading': 'Loading models…',
+    'params.title': 'Synthesis parameters', 'params.reset.title': 'Restore default parameters', 'params.reset': 'Reset',
+    'seed.label': 'seed (blank = random)', 'maxChars.label': 'Split chars (≤75)',
+    'sentencePause.label': 'Sentence pause (s)', 'clausePause.label': 'Clause pause (s)',
+    'paramHelp.aria': 'Synthesis parameter guide', 'paramHelp.title': 'Parameter guide', 'paramHelp.sub': 'What each parameter does and its default',
+    'paramHelp.default': 'Default {value}',
+    'paramHelp.noise_scale': 'Sampling noise for the acoustic prior; affects natural timbre and intonation variation. Higher adds expressiveness, but too high can sound mushy or distorted; lower is steadier.',
+    'paramHelp.noise_scale_w': 'Sampling noise for duration prediction (SDP); affects speed and rhythm variation. Higher gives more noticeable variation; lower makes rhythm more even.',
+    'paramHelp.length_scale': 'Overall speech-rate scaling: 1.0 normal, >1 slower, <1 faster; scales total duration proportionally (must be >0).',
+    'paramHelp.sdp_ratio': 'Mix between stochastic and deterministic duration branches (0–1). Higher gives more varied pauses and rhythm; lower stays closer to a fixed rhythm and is more stable.',
+    'foot.concurrency': 'Concurrency', 'foot.resident': 'Resident models', 'foot.workers': 'Workers',
+    'health.connecting': 'Connecting…', 'health.ok': 'Connected', 'health.down': 'Disconnected',
+    'metrics': 'Synthesis {elapsed} s · Audio {duration} s · RTF {rtf} ({speed}× realtime){modelPart}',
+    'metrics.model': ' · Model {label}',
+    'status.synthesizing': 'Synthesizing… {elapsed} s', 'status.failed': 'Failed',
+    'status.allDone': 'All tasks completed', 'status.taskFailed': 'Task failed',
+    'status.doneSeconds': 'Done: {seconds} s', 'status.synth': 'Synthesizing…',
+    'status.started': 'Started synthesis: task #{id}', 'status.queued': 'Added to queue: position {pos}',
+    'status.notQueued': 'Task not added',
+    'request.failed': 'Request failed', 'emptyText': '(empty text)', 'model.brackets': '{display} ({id})',
+    'jobs.noRunning': 'No tasks running', 'jobs.noQueued': 'No queued tasks', 'jobs.noDone': 'No completed tasks',
+    'jobs.model': 'Model {label}', 'jobs.elapsed': 'Elapsed ', 'jobs.running': 'Synthesizing…', 'jobs.waiting': 'Waiting for a free slot',
+    'jobs.cancel': 'Cancel', 'jobs.failed': 'Failed: {error}', 'jobs.audio': 'Audio {duration} s',
+    'jobs.time': 'Time {elapsed} s', 'jobs.download': 'Download', 'jobs.delete': 'Delete',
+    'err.emptyInput': 'Please enter text to synthesize.',
+    'err.decodeFailedRemove': 'Failed to decode reference "{name}": {error}. Remove it and retry.',
+    'err.stillDecoding': 'Reference "{name}" is still decoding; please wait.',
+    'err.weightsNonNeg': 'Reference weights must be non-negative numbers.',
+    'err.weightsSum': 'The sum of reference weights must be greater than 0.',
+    'speakers.count': '{count} speaker(s)', 'speakers.list': '{count} speaker(s): {names}',
+    'model.builtin': 'Built-in base model', 'model.finetuned': 'Fine-tuned model',
+    'model.invalidDirs': ' ({count} invalid folder(s); see /api/models)',
+    'model.loadFailed': 'Failed to load models: {error}',
+    'warn.lm.missing': 'Language identification model missing: {path}. language=auto will fall back to the lightweight lid.176.ftz (slightly lower accuracy). Run python ttscli/main.py --download-language-model to download and verify the full model.',
+    'warn.lm.mismatch': 'Language identification model SHA-256 mismatch: {path}. The file is rejected and language=auto will fall back to lid.176.ftz (slightly lower accuracy). Run python ttscli/main.py --download-language-model to re-download.',
+    'warn.onnx.item': '{file} (expected {expected}, got {actual})',
+    'warn.onnx': 'Base ONNX SHA-256 mismatch: {detail}. Warning only; the service continues using these files.',
+    'queue.hint': 'This page runs {count} inference(s) at once (from server --workers; excess auto-queued)',
+    'queue.hintDown': 'This page runs {count} inference(s) at once (server disconnected)',
+    'char.count': '{count} chars',
+    'server.ref.notSupported': 'This model has no reference_encoder.onnx: voice cloning is unavailable; synthesis will use the speaker ID.',
+    'server.ref.ready': 'Reference audio cloning enabled: WAV only; upload or add multiple clips from references/ to blend embeddings by weight; without clips, the speaker ID is used.'
+  }
+};
+const LANG_KEY = 'bv2-onnx-lang';
+const SAMPLE_TEXT = {
+  zh: '你好，欢迎使用语音合成。今天天气不错！',
+  en: 'Hello, welcome to speech synthesis. The weather is nice today!'
+};
+const SERVER_REF_KEYS = {
+  '当前模型未导出 reference_encoder.onnx：参考音频克隆不可用，将使用 speaker 编号合成。': 'server.ref.notSupported',
+  '已启用参考音频克隆：仅支持 WAV，可上传或从 references 目录添加多段参考音频并按权重混合声纹；未添加时使用 speaker 编号。': 'server.ref.ready'
+};
+function savedLang() {
+  try {
+    const value = localStorage.getItem(LANG_KEY);
+    if (value === 'zh' || value === 'en') return value;
+  } catch (e) { /* storage unavailable */ }
+  return (navigator.language || '').toLowerCase().startsWith('en') ? 'en' : 'zh';
+}
+let lang = savedLang();
+let textTouched = false;
+let lastHealth = null;
+let serverReferenceNotice = '';
+function t(key, values = {}) {
+  const text = (I18N[lang] && I18N[lang][key]) || I18N.zh[key] || key;
+  return text.replace(/\{(\w+)\}/g, (_, name) => (values[name] !== undefined ? String(values[name]) : ''));
+}
+function defaultReferenceNotice() {
+  const key = SERVER_REF_KEYS[serverReferenceNotice];
+  return key ? t(key) : t('ref.notice.default');
+}
+function applyLang(next) {
+  lang = next === 'en' ? 'en' : 'zh';
+  document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+  try { localStorage.setItem(LANG_KEY, lang); } catch (e) { /* ignore */ }
+  for (const node of document.querySelectorAll('[data-i18n]')) {
+    const values = node.dataset.i18nValues ? JSON.parse(node.dataset.i18nValues) : {};
+    node.textContent = t(node.dataset.i18n, values);
+  }
+  for (const node of document.querySelectorAll('[data-i18n-placeholder]')) node.placeholder = t(node.dataset.i18nPlaceholder);
+  for (const node of document.querySelectorAll('[data-i18n-title]')) node.title = t(node.dataset.i18nTitle);
+  for (const node of document.querySelectorAll('[data-i18n-aria]')) node.setAttribute('aria-label', t(node.dataset.i18nAria));
+  for (const btn of document.querySelectorAll('.lang-seg [data-lang]')) {
+    const active = btn.dataset.lang === lang;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  if (!textTouched) $('text').value = SAMPLE_TEXT[lang];
+  $('synth').textContent = foregroundJob ? t('btn.synth.running') : t('btn.synth');
+  $('play-toggle').textContent = playing ? t('pause') : t('play');
+  $('play-state').textContent = t('ready');
+  $('status').textContent = foregroundJob ? t('status.synth') : t('ready');
+  updateCharCount();
+  updateReferenceUi();
+  renderReferenceList();
+  loadReferenceList();
+  renderJobs();
+  if (lastHealth) renderHealth(lastHealth);
+  if (modelsInfo.length) applyModel($('model').value);
+  const selected = doneJobs.find(job => job.id === selectedJobId && job.result);
+  if (selected) $('metrics').textContent = formatMetrics(selected.result);
+}
+
 let sampleRate = 44100;
 let playback = null;
 let playing = false;
@@ -490,7 +702,6 @@ const MAX_REFERENCE_SECONDS = 30;
 let referenceClips = [];
 let referenceTask = Promise.resolve();
 let referenceClipSeq = 0;
-let referenceNoticeDefault = $('reference-notice').textContent;
 let modelsInfo = [];
 let activeModelLabel = '';
 let clientWorkers = 2;
@@ -699,8 +910,8 @@ function formatMetrics(result) {
   const duration = result.duration;
   if (!(result.elapsed > 0) || !(duration > 0)) return '';
   const rtf = result.elapsed / duration;
-  const modelPart = result.modelLabel ? ` · 模型 ${result.modelLabel}` : '';
-  return `合成耗时 ${result.elapsed.toFixed(2)} s · 音频 ${duration.toFixed(2)} s · RTF ${rtf.toFixed(2)}（${(1 / rtf).toFixed(2)}× 实时）${modelPart}`;
+  const modelPart = result.modelLabel ? t('metrics.model', { label: result.modelLabel }) : '';
+  return t('metrics', { elapsed: result.elapsed.toFixed(2), duration: duration.toFixed(2), rtf: rtf.toFixed(2), speed: (1 / rtf).toFixed(2), modelPart });
 }
 
 function totalDuration() {
@@ -710,8 +921,8 @@ function totalDuration() {
 function setPlaying(value, label) {
   if (playing === value && !label) return;
   playing = value;
-  $('play-toggle').textContent = value ? '⏸ 暂停' : '▶ 播放';
-  $('play-state').textContent = label || (value ? '播放中' : '已暂停');
+  $('play-toggle').textContent = value ? t('pause') : t('play');
+  $('play-state').textContent = label || (value ? t('play.playing') : t('play.paused'));
 }
 
 function stopPlayback() {
@@ -726,8 +937,8 @@ function clearPreview() {
   $('download').style.display = 'none';
   $('metrics').textContent = '';
   playing = false;
-  $('play-toggle').textContent = '▶ 播放';
-  $('play-state').textContent = '就绪';
+  $('play-toggle').textContent = t('play');
+  $('play-state').textContent = t('ready');
 }
 
 function setDownloadForJob(job) {
@@ -749,7 +960,7 @@ function beginForegroundPreview(job) {
   $('metrics').textContent = '';
   $('download').style.display = 'none';
   playing = false;
-  setPlaying(false, '合成中…');
+  setPlaying(false, t('status.synth'));
 }
 
 function attachCompletedPreview(job, { autoplay = false } = {}) {
@@ -767,10 +978,10 @@ function attachCompletedPreview(job, { autoplay = false } = {}) {
   $('time').textContent = `00:00.0 / ${fmtTime(res.duration)}`;
   $('metrics').textContent = formatMetrics(res);
   setDownloadForJob(job);
-  setPlaying(false, '就绪');
+  setPlaying(false, t('ready'));
   if (autoplay) {
     setPlaying(true);
-    Promise.resolve(playback.play()).catch(() => setPlaying(false, '点击播放'));
+    Promise.resolve(playback.play()).catch(() => setPlaying(false, t('play.click')));
   }
 }
 
@@ -790,7 +1001,7 @@ function togglePlay() {
   if (playback.paused || finished) {
     if (finished) playback.seek(0);
     setPlaying(true);
-    Promise.resolve(playback.play()).catch(() => setPlaying(false, '点击播放'));
+    Promise.resolve(playback.play()).catch(() => setPlaying(false, t('play.click')));
   } else {
     playback.pause();
     setPlaying(false);
@@ -822,12 +1033,12 @@ function tick() {
     waveform.setProgress(ratio);
     if (!seeking) $('seek').value = String(Math.round(ratio * 1000));
     $('time').textContent = `${fmtTime(current)} / ${fmtTime(duration)}`;
-    if (duration > 0 && current >= duration - 0.02 && !playback.paused) setPlaying(false, '播放结束');
+    if (duration > 0 && current >= duration - 0.02 && !playback.paused) setPlaying(false, t('play.ended'));
   }
   updateRunningElapsed();
   if (foregroundJob && foregroundJob.status === 'running' && foregroundJob.startedAt) {
     const elapsed = (performance.now() - foregroundJob.startedAt) / 1000;
-    setStatus(`合成中… ${elapsed.toFixed(1)} s`, 'run');
+    setStatus(t('status.synthesizing', { elapsed: elapsed.toFixed(1) }), 'run');
   }
   requestAnimationFrame(tick);
 }
@@ -912,15 +1123,15 @@ function newReferenceClip(name) {
 function updateReferenceUi() {
   const ready = referenceClips.filter(c => c.status === 'ready');
   if (referenceClips.some(c => c.status === 'decoding')) {
-    $('reference-notice').textContent = `正在解码参考音频…（已完成 ${ready.length}/${referenceClips.length}）`;
+    $('reference-notice').textContent = t('ref.decoding', { ready: ready.length, total: referenceClips.length });
   } else if (referenceClips.some(c => c.status === 'error')) {
     const failed = referenceClips.find(c => c.status === 'error');
-    $('reference-notice').textContent = `参考音频「${failed.name}」解码失败：${failed.error || '未知错误'}`;
+    $('reference-notice').textContent = t('ref.decodeFailed', { name: failed.name, error: failed.error || t('ref.unknownError') });
   } else if (ready.length) {
     const seconds = ready.reduce((sum, c) => sum + c.seconds, 0);
-    $('reference-notice').textContent = `已添加 ${ready.length} 段 WAV 参考音频（共 ${seconds.toFixed(2)} 秒）：按权重混合声纹，权重会自动归一化。`;
+    $('reference-notice').textContent = t('ref.added', { count: ready.length, seconds: seconds.toFixed(2) });
   } else {
-    $('reference-notice').textContent = referenceNoticeDefault;
+    $('reference-notice').textContent = defaultReferenceNotice();
   }
 }
 
@@ -937,21 +1148,21 @@ function renderReferenceList() {
     const meta = document.createElement('span');
     meta.className = 'ref-meta';
     meta.textContent = clip.status === 'ready'
-      ? `${clip.seconds.toFixed(2)} 秒${clip.trimmed ? '（已截取前 30 秒）' : ''}`
-      : clip.status === 'decoding' ? '解码中…' : '解码失败';
+      ? t('ref.seconds', { seconds: clip.seconds.toFixed(2) }) + (clip.trimmed ? t('ref.trimmed') : '')
+      : clip.status === 'decoding' ? t('ref.decodingShort') : t('ref.decodeFailedShort');
     row.appendChild(name);
     row.appendChild(meta);
     if (clip.status === 'ready') {
       const label = document.createElement('span');
       label.className = 'ref-meta';
-      label.textContent = '权重';
+      label.textContent = t('ref.weight');
       const weight = document.createElement('input');
       weight.type = 'number';
       weight.className = 'input ref-weight';
       weight.min = '0';
       weight.step = '0.1';
       weight.value = String(clip.weight);
-      weight.setAttribute('aria-label', `参考音频权重：${clip.name}`);
+      weight.setAttribute('aria-label', t('ref.weightAria', { name: clip.name }));
       weight.addEventListener('input', () => {
         clip.weight = weight.value.trim() === '' ? NaN : Number(weight.value);
       });
@@ -961,7 +1172,7 @@ function renderReferenceList() {
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'btn sm ghost remove';
-    remove.textContent = '移除';
+    remove.textContent = t('ref.remove');
     remove.addEventListener('click', () => {
       referenceClips = referenceClips.filter(item => item.id !== clip.id);
       renderReferenceList();
@@ -1000,7 +1211,7 @@ function trackReferenceClip(clip, filePromise) {
 
 function addReferenceFile(file) {
   if (!/\.wav$/i.test(file.name || '')) {
-    $('reference-notice').textContent = `只支持 WAV 参考音频：已忽略「${file.name}」`;
+    $('reference-notice').textContent = t('ref.wavOnly', { name: file.name });
     return;
   }
   trackReferenceClip(newReferenceClip(file.name), Promise.resolve(file));
@@ -1013,7 +1224,7 @@ function resetReference() {
   $('reference-audio').value = '';
   $('reference-select').value = '';
   renderReferenceList();
-  $('reference-notice').textContent = referenceNoticeDefault;
+  $('reference-notice').textContent = defaultReferenceNotice();
 }
 
 /* ---------- references 目录：列出已有 WAV 参考音频并从服务端读取 ---------- */
@@ -1033,13 +1244,13 @@ async function loadReferenceList(keepSelection = true) {
     const placeholder = document.createElement('option');
     placeholder.value = '';
     placeholder.textContent = files.length
-      ? `从 references 添加已有 WAV（${files.length} 个）…`
-      : 'references 目录暂无 WAV 参考音频';
+      ? t('ref.selectPlaceholderCount', { count: files.length })
+      : t('ref.selectEmpty');
     select.appendChild(placeholder);
     for (const item of files) {
       const option = document.createElement('option');
       option.value = item.name;
-      option.textContent = `${item.name}（${formatSize(item.size)}）`;
+      option.textContent = `${item.name} (${formatSize(item.size)})`;
       select.appendChild(option);
     }
     if (previous && files.some(item => item.name === previous)) select.value = previous;
@@ -1050,11 +1261,11 @@ async function loadReferenceList(keepSelection = true) {
 
 function addLibraryReference(name) {
   if (!/\.wav$/i.test(name || '')) {
-    $('reference-notice').textContent = `只支持 WAV 参考音频：已忽略「${name}」`;
+    $('reference-notice').textContent = t('ref.wavOnly', { name });
     return;
   }
   if (referenceClips.some(c => c.name === name)) {
-    $('reference-notice').textContent = `「${name}」已在参考音频列表中`;
+    $('reference-notice').textContent = t('ref.duplicate', { name });
     return;
   }
   const clip = newReferenceClip(name);
@@ -1084,7 +1295,7 @@ async function post(path, body) {
   });
   if (!response.ok) {
     const err = await response.json().catch(() => ({ message: response.statusText }));
-    throw new Error(err.message || err.error || '请求失败');
+    throw new Error(err.message || err.error || t('request.failed'));
   }
   return response;
 }
@@ -1104,14 +1315,14 @@ function removeFrom(list, item) {
 
 function summarizeText(text) {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!flat) return '（空文本）';
+  if (!flat) return t('emptyText');
   return flat.length > 30 ? flat.slice(0, 30) + '…' : flat;
 }
 
 function modelLabelFor(modelId) {
   const info = modelsInfo.find(m => m.id === modelId);
   if (!info) return modelId || 'base';
-  return info.display_name === info.id ? info.id : `${info.display_name}（${info.id}）`;
+  return info.display_name === info.id ? info.id : t('model.brackets', { display: info.display_name, id: info.id });
 }
 
 function makeJob(body) {
@@ -1137,7 +1348,7 @@ function renderRunningList() {
   list.replaceChildren();
   $('count-running').textContent = String(runningJobs.length);
   if (!runningJobs.length) {
-    list.appendChild(el('div', 'job-empty', '暂无合成中的任务'));
+    list.appendChild(el('div', 'job-empty', t('jobs.noRunning')));
     return;
   }
   for (const job of runningJobs) {
@@ -1147,9 +1358,9 @@ function renderRunningList() {
     title.title = job.body.text;
     main.appendChild(title);
     const meta = el('div', 'job-meta');
-    meta.appendChild(el('span', '', `模型 ${job.modelLabel}`));
-    meta.appendChild(el('span', '', '合成中…'));
-    const elapsedWrap = el('span', '', '用时 ');
+    meta.appendChild(el('span', '', t('jobs.model', { label: job.modelLabel })));
+    meta.appendChild(el('span', '', t('jobs.running')));
+    const elapsedWrap = el('span', '', t('jobs.elapsed'));
     const elapsed = el('span', '', '0.0 s');
     elapsed.dataset.elapsedJob = String(job.id);
     elapsedWrap.appendChild(elapsed);
@@ -1165,7 +1376,7 @@ function renderQueuedList() {
   list.replaceChildren();
   $('count-queued').textContent = String(jobQueue.length);
   if (!jobQueue.length) {
-    list.appendChild(el('div', 'job-empty', '暂无排队任务'));
+    list.appendChild(el('div', 'job-empty', t('jobs.noQueued')));
     return;
   }
   jobQueue.forEach((job, index) => {
@@ -1175,12 +1386,12 @@ function renderQueuedList() {
     title.title = job.body.text;
     main.appendChild(title);
     const meta = el('div', 'job-meta');
-    meta.appendChild(el('span', '', `#${index + 1} · 模型 ${job.modelLabel}`));
-    meta.appendChild(el('span', '', '等待空闲并行槽位'));
+    meta.appendChild(el('span', '', `#${index + 1} · ${t('jobs.model', { label: job.modelLabel })}`));
+    meta.appendChild(el('span', '', t('jobs.waiting')));
     main.appendChild(meta);
     row.appendChild(main);
     const actions = el('div', 'job-actions');
-    const cancel = el('button', 'btn ghost', '取消');
+    const cancel = el('button', 'btn ghost', t('jobs.cancel'));
     cancel.type = 'button';
     cancel.addEventListener('click', () => {
       removeFrom(jobQueue, job);
@@ -1198,7 +1409,7 @@ function renderDoneList() {
   list.replaceChildren();
   $('count-done').textContent = String(doneJobs.length);
   if (!doneJobs.length) {
-    list.appendChild(el('div', 'job-empty', '暂无已完成任务'));
+    list.appendChild(el('div', 'job-empty', t('jobs.noDone')));
     return;
   }
   for (const job of doneJobs) {
@@ -1221,26 +1432,26 @@ function renderDoneList() {
     main.appendChild(title);
     const meta = el('div', 'job-meta');
     if (failed) {
-      meta.appendChild(el('span', '', `失败：${job.error || '未知错误'}`));
-      meta.appendChild(el('span', '', `模型 ${job.modelLabel}`));
+      meta.appendChild(el('span', '', t('jobs.failed', { error: job.error || t('ref.unknownError') })));
+      meta.appendChild(el('span', '', t('jobs.model', { label: job.modelLabel })));
     } else {
       const rtf = result.elapsed > 0 && result.duration > 0 ? (result.elapsed / result.duration).toFixed(2) : '-';
-      meta.appendChild(el('span', '', `音频 ${result.duration.toFixed(2)} s`));
-      meta.appendChild(el('span', '', `耗时 ${result.elapsed.toFixed(2)} s`));
+      meta.appendChild(el('span', '', t('jobs.audio', { duration: result.duration.toFixed(2) })));
+      meta.appendChild(el('span', '', t('jobs.time', { elapsed: result.elapsed.toFixed(2) })));
       meta.appendChild(el('span', '', `RTF ${rtf}`));
-      meta.appendChild(el('span', '', `模型 ${job.modelLabel}`));
+      meta.appendChild(el('span', '', t('jobs.model', { label: job.modelLabel })));
     }
     main.appendChild(meta);
     row.appendChild(main);
     const actions = el('div', 'job-actions');
     if (!failed && result) {
-      const download = el('a', 'btn ghost', '下载');
+      const download = el('a', 'btn ghost', t('jobs.download'));
       download.href = result.url;
       download.download = `synthesis_${job.id}.wav`;
       download.addEventListener('click', (event) => event.stopPropagation());
       actions.appendChild(download);
     }
-    const remove = el('button', 'btn ghost danger', '删除');
+    const remove = el('button', 'btn ghost danger', t('jobs.delete'));
     remove.type = 'button';
     remove.addEventListener('click', (event) => { event.stopPropagation(); deleteJob(job); });
     actions.appendChild(remove);
@@ -1282,11 +1493,11 @@ function completeJob(job, result) {
   doneJobs.unshift(job);
   renderJobs();
   pumpQueue();
-  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus('全部任务已完成', 'ok');
+  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus(t('status.allDone'), 'ok');
 }
 
 function failJob(job, error) {
-  const message = String((error && error.message) || error || '未知错误');
+  const message = String((error && error.message) || error || t('ref.unknownError'));
   job.status = 'error';
   job.error = message;
   job.elapsed = job.startedAt ? (performance.now() - job.startedAt) / 1000 : 0;
@@ -1296,7 +1507,7 @@ function failJob(job, error) {
   if (selectedJobId === job.id) clearPreview();
   renderJobs();
   pumpQueue();
-  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus('任务失败', 'bad');
+  if (foregroundJob !== job && !runningJobs.length && !jobQueue.length) setStatus(t('status.taskFailed'), 'bad');
 }
 
 function pumpQueue() {
@@ -1333,25 +1544,25 @@ async function executeFullJob(job, { foreground = false } = {}) {
   completeJob(job, result);
   if (foreground && selectedJobId === job.id) {
     attachCompletedPreview(job, { autoplay: true });
-    setStatus(`完成：${duration.toFixed(2)} 秒`, 'ok');
+    setStatus(t('status.doneSeconds', { seconds: duration.toFixed(2) }), 'ok');
   }
 }
 
 async function buildBody() {
-  if (!String($('text').value || '').trim()) throw new Error('请输入待合成文本。');
+  if (!String($('text').value || '').trim()) throw new Error(t('err.emptyInput'));
   await referenceTask;
   const unfinished = referenceClips.find(clip => clip.status !== 'ready');
   if (unfinished) {
     throw new Error(unfinished.status === 'error'
-      ? `参考音频「${unfinished.name}」解码失败：${unfinished.error || '未知错误'}，请移除后重试。`
-      : `参考音频「${unfinished.name}」仍在解码，请稍候。`);
+      ? t('err.decodeFailedRemove', { name: unfinished.name, error: unfinished.error || t('ref.unknownError') })
+      : t('err.stillDecoding', { name: unfinished.name }));
   }
   if (referenceClips.length) {
     if (referenceClips.some(clip => !Number.isFinite(clip.weight) || clip.weight < 0)) {
-      throw new Error('参考音频权重必须是非负数字。');
+      throw new Error(t('err.weightsNonNeg'));
     }
     if (!(referenceClips.reduce((sum, clip) => sum + clip.weight, 0) > 0)) {
-      throw new Error('参考音频权重之和必须大于 0。');
+      throw new Error(t('err.weightsSum'));
     }
   }
   return payload();
@@ -1368,9 +1579,9 @@ function applyModel(id) {
   const info = modelsInfo.find(m => m.id === id);
   if (!info) return;
   const supported = !!info.reference_audio_supported;
-  referenceNoticeDefault = info.reference_notice || referenceNoticeDefault;
+  serverReferenceNotice = info.reference_notice || '';
   if (!supported && referenceClips.length) resetReference();
-  if (!referenceClips.length) $('reference-notice').textContent = referenceNoticeDefault;
+  if (!referenceClips.length) $('reference-notice').textContent = defaultReferenceNotice();
   for (const control of ['reference-audio', 'reference-select', 'refresh-references']) {
     $(control).disabled = !supported;
   }
@@ -1382,13 +1593,13 @@ function applyModel(id) {
   if (+speakerInput.value > count - 1) speakerInput.value = '0';
   const names = Object.entries(info.speakers || {}).map(([sid, name]) => `${sid}=${name}`);
   $('speaker-hint').textContent = names.length
-    ? `共 ${count} 个说话人：${names.join('、')}`
-    : `共 ${count} 个说话人`;
+    ? t('speakers.list', { count, names: names.join(lang === 'en' ? ', ' : '、') })
+    : t('speakers.count', { count });
   const invalidCount = modelsInfo.filter(m => !m.valid).length;
-  const label = info.display_name === info.id ? info.id : `${info.display_name}（${info.id}）`;
-  const desc = info.description || (info.builtin ? '内置基础模型' : '微调模型');
+  const label = info.display_name === info.id ? info.id : t('model.brackets', { display: info.display_name, id: info.id });
+  const desc = info.description || (info.builtin ? t('model.builtin') : t('model.finetuned'));
   $('model-hint').textContent = `${label} · ${desc}`
-    + (invalidCount ? `（另有 ${invalidCount} 个无效目录，详见 /api/models）` : '');
+    + (invalidCount ? t('model.invalidDirs', { count: invalidCount }) : '');
   activeModelLabel = label;
 }
 
@@ -1398,9 +1609,7 @@ function showLanguageModelWarning(info) {
   const lm = info && info.language_model;
   if (lm && (lm.status === 'missing' || lm.status === 'mismatch')) {
     const path = lm.path || 'lid.176.bin';
-    banner.textContent = lm.status === 'missing'
-      ? `语言识别模型缺失：${path}。language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。请运行 python ttscli/main.py --download-language-model 下载并校验完整版。`
-      : `语言识别模型 SHA-256 校验失败：${path}。已拒绝使用该文件，language=auto 将回退到轻量版 lid.176.ftz（识别精度略低）。请运行 python ttscli/main.py --download-language-model 重新下载。`;
+    banner.textContent = t(lm.status === 'missing' ? 'warn.lm.missing' : 'warn.lm.mismatch', { path });
     banner.style.display = 'block';
   } else {
     banner.style.display = 'none';
@@ -1414,8 +1623,9 @@ function showModelIntegrityWarning(info) {
   const mi = info && info.model_integrity;
   const items = mi && Array.isArray(mi.mismatches) ? mi.mismatches : [];
   if (items.length) {
-    const detail = items.map(m => `${m.file}（期望 ${m.expected}，实际 ${m.actual}）`).join('；');
-    banner.textContent = `模型 ONNX 文件 SHA-256 校验失败：${detail}。仅警告，服务继续使用这些文件。`;
+    const detail = items.map(m => t('warn.onnx.item', { file: m.file, expected: m.expected, actual: m.actual }))
+      .join(lang === 'en' ? '; ' : '；');
+    banner.textContent = t('warn.onnx', { detail });
     banner.style.display = 'block';
   } else {
     banner.style.display = 'none';
@@ -1434,7 +1644,7 @@ async function loadModels() {
     for (const info of usable) {
       const option = document.createElement('option');
       option.value = info.id;
-      option.textContent = info.display_name === info.id ? info.id : `${info.display_name}（${info.id}）`;
+      option.textContent = info.display_name === info.id ? info.id : t('model.brackets', { display: info.display_name, id: info.id });
       select.appendChild(option);
     }
     const ids = usable.map(m => m.id);
@@ -1443,27 +1653,31 @@ async function loadModels() {
     applyModel(select.value);
     loadReferenceList(false);
   } catch (err) {
-    $('model-hint').textContent = `模型列表读取失败：${err.message || err}`;
+    $('model-hint').textContent = t('model.loadFailed', { error: err.message || err });
   }
 }
 
-fetch('/api/health').then(r => r.json()).then(info => {
-  $('max-chars').max = String(info.max_segment_chars);
-  if (Number.isInteger(info.workers) && info.workers >= 1) clientWorkers = info.workers;
-  $('queue-hint').textContent = `本页同时推理 ${clientWorkers} 个（来自服务 --workers，超出自动排队）`;
-  $('health-concurrency').textContent = String(info.concurrency ?? '-');
-  $('health-resident').textContent = String(info.resident_models ?? '-');
-  $('health-workers').textContent = String(info.workers ?? '-');
-  $('health-state').textContent = '服务正常';
-  $('health-dot').className = 'dot ok';
+function renderHealth(info) {
+  $('queue-hint').textContent = t(info ? 'queue.hint' : 'queue.hintDown', { count: clientWorkers });
+  $('health-concurrency').textContent = String(info?.concurrency ?? '-');
+  $('health-resident').textContent = String(info?.resident_models ?? '-');
+  $('health-workers').textContent = String(info?.workers ?? '-');
+  $('health-state').textContent = t(info ? 'health.ok' : 'health.down');
+  $('health-dot').className = 'dot ' + (info ? 'ok' : 'bad');
   showLanguageModelWarning(info);
   showModelIntegrityWarning(info);
+}
+
+fetch('/api/health').then(r => r.json()).then(info => {
+  lastHealth = info;
+  $('max-chars').max = String(info.max_segment_chars);
+  if (Number.isInteger(info.workers) && info.workers >= 1) clientWorkers = info.workers;
+  renderHealth(info);
   loadModels();
   pumpQueue();
 }).catch(() => {
-  $('health-state').textContent = '服务未连接';
-  $('health-dot').className = 'dot bad';
-  $('queue-hint').textContent = `本页同时推理 ${clientWorkers} 个（服务未连接）`;
+  lastHealth = null;
+  renderHealth(null);
   loadModels();
 });
 
@@ -1483,9 +1697,12 @@ $('refresh-references').addEventListener('click', () => loadReferenceList());
 $('clear-reference').addEventListener('click', resetReference);
 $('model').addEventListener('change', () => {
   applyModel($('model').value);
-  setStatus('就绪', '');
+  setStatus(t('ready'), '');
 });
 $('refresh-models').addEventListener('click', () => loadModels());
+for (const btn of document.querySelectorAll('.lang-seg [data-lang]')) {
+  btn.addEventListener('click', () => applyLang(btn.dataset.lang));
+}
 
 $('play-toggle').addEventListener('click', togglePlay);
 $('waveform').addEventListener('click', (event) => {
@@ -1495,13 +1712,12 @@ $('waveform').addEventListener('click', (event) => {
 $('seek').addEventListener('pointerdown', () => { seeking = true; });
 window.addEventListener('pointerup', () => { seeking = false; });
 $('seek').addEventListener('input', () => seekTo(+$('seek').value / 1000));
-$('player').addEventListener('ended', () => setPlaying(false, '播放结束'));
+$('player').addEventListener('ended', () => setPlaying(false, t('play.ended')));
 
 function updateCharCount() {
-  $('char-count').textContent = `${$('text').value.length} 字`;
+  $('char-count').textContent = t('char.count', { count: $('text').value.length });
 }
-$('text').addEventListener('input', updateCharCount);
-updateCharCount();
+$('text').addEventListener('input', () => { textTouched = true; updateCharCount(); });
 
 $('reset-params').addEventListener('click', () => {
   $('noise-scale').value = '0.6';
@@ -1526,8 +1742,8 @@ $('synth').addEventListener('click', async () => {
   const button = $('synth');
   if (foregroundJob) return;
   button.disabled = true;
-  button.textContent = '合成中…';
-  setStatus('合成中…', 'run');
+  button.textContent = t('btn.synth.running');
+  setStatus(t('status.synth'), 'run');
   $('notice').style.display = 'none';
   $('notice').className = 'notice';
   let body;
@@ -1535,8 +1751,8 @@ $('synth').addEventListener('click', async () => {
     body = await buildBody();
   } catch (err) {
     button.disabled = false;
-    button.textContent = '合成';
-    setStatus('失败', 'bad');
+    button.textContent = t('btn.synth');
+    setStatus(t('status.failed'), 'bad');
     showNotice(String(err.message || err), 'error');
     return;
   }
@@ -1552,12 +1768,12 @@ $('synth').addEventListener('click', async () => {
   } catch (err) {
     const message = String(err.message || err);
     failJob(job, err);
-    setStatus('失败', 'bad');
+    setStatus(t('status.failed'), 'bad');
     showNotice(message, 'error');
   } finally {
     foregroundJob = null;
     button.disabled = false;
-    button.textContent = '合成';
+    button.textContent = t('btn.synth');
     pumpQueue();
   }
 });
@@ -1571,16 +1787,17 @@ $('add-queue').addEventListener('click', async () => {
     jobQueue.push(job);
     renderQueuedList();
     pumpQueue();
-    if (job.status === 'running') setStatus(`已开始合成：任务 #${job.id}`, 'ok');
-    else setStatus(`已加入队列：第 ${jobQueue.indexOf(job) + 1} 位`, 'ok');
+    if (job.status === 'running') setStatus(t('status.started', { id: job.id }), 'ok');
+    else setStatus(t('status.queued', { pos: jobQueue.indexOf(job) + 1 }), 'ok');
   } catch (err) {
-    setStatus('未加入任务', 'bad');
+    setStatus(t('status.notQueued'), 'bad');
     showNotice(String(err.message || err), 'error');
   } finally {
     queueAdding = false;
   }
 });
 
+applyLang(lang);
 renderJobs();
 requestAnimationFrame(tick);
 </script>
