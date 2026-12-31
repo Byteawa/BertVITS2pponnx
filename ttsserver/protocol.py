@@ -15,6 +15,8 @@ ALLOWED_FIELDS = frozenset({
     "model", "input", "voice", "response_format", "speed", "stream_format",
     "language", "exclude_languages", "reference_audio", "reference_weights",
 })
+REFERENCE_FIELDS = frozenset({"reference_audio", "reference_weights"})
+STRICT_ALLOWED_FIELDS = ALLOWED_FIELDS - REFERENCE_FIELDS
 RESPONSE_FORMATS = frozenset({"mp3", "opus", "aac", "flac", "wav", "pcm"})
 MODEL_ALIASES = frozenset({"", "tts-1", "tts-1-hd", "gpt-4o-mini-tts"})
 DEFAULT_VOICES = frozenset({"", "alloy"})
@@ -109,11 +111,16 @@ def _decode_reference(value: object, field: str) -> tuple[bytes, ...]:
     return tuple(decoded)
 
 
-def parse_speech_request(payload: object) -> SpeechRequest:
-    """Validate a JSON object against the OpenAI speech request schema."""
+def parse_speech_request(payload: object, *, allow_reference: bool = True) -> SpeechRequest:
+    """Validate a JSON object against the OpenAI speech request schema.
+
+    With ``allow_reference=False`` (strict mode) the non-standard cloning fields
+    ``reference_audio`` / ``reference_weights`` are rejected as unknown inputs.
+    """
     if not isinstance(payload, dict):
         raise ApiError("Request body must be a JSON object")
-    unknown = sorted(set(payload) - ALLOWED_FIELDS)
+    allowed = ALLOWED_FIELDS if allow_reference else STRICT_ALLOWED_FIELDS
+    unknown = sorted(set(payload) - allowed)
     if unknown:
         raise ApiError(f"Extra inputs are not permitted: {', '.join(unknown)}", param=unknown[0])
 

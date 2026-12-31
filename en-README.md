@@ -13,7 +13,7 @@ A pure ONNX Runtime inference implementation of the parent project [BertVITS2pp]
 | `ttswebui/` | Single-page WebUI + standard-library HTTP server (zero extra web dependencies): full WAV synthesis, in-page task queue (add to queue / three lists / preview, download, delete), concurrency and simultaneous-inference scheduling (`--concurrency` / `--workers` / `--resident-models` / `--auto-schedule`) |
 | `ttsserver/` | OpenAI-compatible `/v1` speech service (standard-library HTTP + PyAV encoding, reusing `WebUIModelManager` scheduling and ONNX checks): `GET /v1/models`, `POST /v1/audio/speech` |
 | `start_webui.bat` | One-click Windows WebUI launcher (default port `18080`, workers 2, concurrency 2; optional 1st/2nd/3rd arguments override them; `AUTO_SCHEDULE=1` enables auto scheduling) |
-| `start_api.bat` | One-click Windows OpenAI-compatible API launcher (default port `18000`; optional 1st/2nd/3rd/4th arguments override port, API key, workers, concurrency; `AUTO_SCHEDULE=1` enables auto scheduling) |
+| `start_api.bat` | One-click Windows OpenAI-compatible API launcher (default port `18000`; optional 1st/2nd/3rd/4th arguments override port, API key, workers, concurrency; `AUTO_SCHEDULE=1` enables auto scheduling; `REFERENCE_MODE=d\|a\|strict` selects the reference audio mode, default `d`) |
 | `exporter/` | Export / alignment verification scripts that only run in the legacy torch environment |
 | `references/` | Local reference audio directory (WAV only): added audio files are ignored by `.gitignore`, only `README.md` tracked; can be added from the WebUI dropdown |
 | `workspace/` | Temporary outputs such as generated audio (not in git) |
@@ -300,8 +300,11 @@ A standalone service compatible with the [OpenAI Speech API](https://developers.
 
 ```bash
 python -m ttsserver --host 127.0.0.1 --port 8000
+# reference audio mode: d default allows inline cloning; a mounts eligible references/ WAVs as base-<name> model aliases; s accepts the standard OpenAI schema only
+python -m ttsserver --host 127.0.0.1 --port 8000 --reference-mode a
 # or the Windows one-click script: start_api.bat [port] [API_KEY] [workers] [concurrency]
 # --auto-schedule (or set AUTO_SCHEDULE=1 before running the script) is also supported
+# set REFERENCE_MODE=d|a|strict for the reference audio mode (default d)
 ```
 
 Common flags:
@@ -315,13 +318,15 @@ Common flags:
 | `--language` | `auto` | Default language; overridden per request by `language`, and auto-detection exclusions by `exclude_languages` (pass `[]` to re-enable all languages) |
 | `--concurrency` / `--workers` / `--resident-models` | `2` / `2` / `2` | Same as WebUI: concurrency, simultaneous inference and resident models (ranges `1..255` / `1..8` / `1..8`, concurrency ≥ workers); excess requests queue automatically |
 | `--auto-schedule` | off | Same batch-aware automatic scheduling switch as WebUI; off by default (arrival-order FIFO dispatch) |
+| `--reference-mode` | `d` (`default`) | Reference audio mode: `d`/`default` keeps the status quo (standard TTS plus inline `reference_audio` cloning); `a`/`auto` scans `--references-dir` for readable PCM WAVs strictly `>5s` and `<30s` and mounts them as `base-<stem>` model aliases (base model only); `s`/`strict` accepts the standard OpenAI schema only and returns 400 when a request sends `reference_audio` or `reference_weights` |
+| `--references-dir` | `references` | Reference audio folder scanned in auto mode (`.wav` only, no subfolders) |
 | `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | Base and fine-tuned model directories |
 
 ### Endpoints
 
 | Method and path | Description |
 |---|---|
-| `GET /v1/models` | `{"object":"list","data":[{"id","object":"model","created","owned_by":"local"}, ...]}`: includes the `tts-1` alias and all valid model IDs |
+| `GET /v1/models` | `{"object":"list","data":[{"id","object":"model","created","owned_by":"local"}, ...]}`: includes the `tts-1` alias and all valid model IDs; in `--reference-mode a` it also appends the auto-mounted `base-<stem>` reference audio aliases |
 | `POST /v1/audio/speech` | JSON body, returns `200` with raw audio bytes and the corresponding `Content-Type`; full-length synthesis only, no streaming |
 
 Request fields match the parent project; unknown fields are always rejected:
@@ -336,8 +341,12 @@ Request fields match the parent project; unknown fields are always rejected:
 | `stream_format` | only `"audio"` | Placeholder compatibility field; no streaming output |
 | `language` | `str \| null` | Overrides the server-level default language |
 | `exclude_languages` | `list[str] \| null` | Overrides the server-level excluded languages |
-| `reference_audio` | base64 string or array | Single/multiple PCM WAV clips (WAV format validated after decoding, weights normalized and embeddings blended; requires `reference_encoder.onnx`) |
-| `reference_weights` | `list[float] \| null` | Non-negative with sum >0, count must match `reference_audio` |
+| `reference_audio` | base64 string or array | Single/multiple PCM WAV clips (WAV format validated after decoding, weights normalized and embeddings blended; requires `reference_encoder.onnx`); forbidden in `strict` mode (rejected as an unknown field, 400), and also rejected with 400 when a `base-*` alias model is requested |
+| `reference_weights` | `list[float] \| null` | Non-negative with sum >0, count must match `reference_audio`; forbidden in `strict` mode |
+
+Auto-mode (`--reference-mode auto`) rules: the folder is scanned once at startup; each eligible WAV is mounted as a `base-<stem>` alias, and requesting that alias synthesizes with the base model plus that reference clip (weight fixed at 1.0); unreadable, too-short (≤5s), too-long (≥30s) or name-colliding files are skipped and logged at startup as `Skipping reference audio ...`; when more than 64 eligible clips are found, a bilingual yellow warning is printed at startup (not recommended, but mounting continues untruncated). `strict` mode never scans the folder.
+
+Auto mode currently mounts **the base model (`base`) only**; mounting fine-tuned models (e.g. an explicit model selection flag or per-model `finetuned/<ID>/references/` folders) is deferred — see [ROADMAP.md](ROADMAP.md).
 
 Errors use OpenAI style `{"error": {"message", "type": "invalid_request_error", "param", "code"}}`: `400` bad parameters / unsupported format, `401 invalid_api_key`, `404 model_not_found`, `429 concurrency_full`, `500 internal_error`.
 

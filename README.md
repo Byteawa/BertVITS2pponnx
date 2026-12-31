@@ -13,7 +13,7 @@
 | `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models` / `--auto-schedule`） |
 | `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP + PyAV 编码，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
 | `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 2，可选第 1/2/3 参数分别覆盖；支持 `AUTO_SCHEDULE=1` 开启自动调度） |
-| `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数；支持 `AUTO_SCHEDULE=1` 开启自动调度） |
+| `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数；支持 `AUTO_SCHEDULE=1` 开启自动调度、`REFERENCE_MODE=d\|a\|strict` 设置参考音频模式，默认 `d`） |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `references/` | 本地参考音频目录（仅 WAV）：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框添加 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
@@ -300,8 +300,11 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 
 ```bash
 python -m ttsserver --host 127.0.0.1 --port 8000
+# 参考音频模式：d 默认允许内联克隆；a 自动挂载 references/ 合格 WAV 为 base-<名称> 模型别名；s 只接受 OpenAI 标准协议
+python -m ttsserver --host 127.0.0.1 --port 8000 --reference-mode a
 # 或 Windows 一键脚本：start_api.bat [端口] [API_KEY] [同时推理数] [并发数]
 # 同样支持 --auto-schedule（或先 set AUTO_SCHEDULE=1 再运行脚本）
+# 参考音频模式用环境变量 REFERENCE_MODE=d|a|strict（默认 d）
 ```
 
 常用参数：
@@ -315,13 +318,15 @@ python -m ttsserver --host 127.0.0.1 --port 8000
 | `--language` | `auto` | 默认语种；单次请求可用 `language` 覆盖，自动识别排除项可用 `exclude_languages` 覆盖（传 `[]` 重新启用全部语种） |
 | `--concurrency` / `--workers` / `--resident-models` | `2` / `2` / `2` | 与 WebUI 相同的并发数、同时推理数与常驻模型数（范围 `1..255` / `1..8` / `1..8`，且并发数 ≥ 同时推理数）；并发超出推理数时自动排队 |
 | `--auto-schedule` | 关 | 与 WebUI 相同的批量感知自动调度开关；默认关闭，按请求到达顺序 FIFO 派发 |
+| `--reference-mode` | `d`（`default`） | 参考音频模式：`d`/`default` 保持现状（标准 TTS 与内联 `reference_audio` 克隆都可用）；`a`/`auto` 扫描 `--references-dir` 下时长严格 `>5s` 且 `<30s` 的可读 PCM WAV，挂载为 `base-<文件名去掉扩展名>` 模型别名（仅挂基础模型）；`s`/`strict` 只接受 OpenAI 标准协议，请求带 `reference_audio` 或 `reference_weights` 返回 400 |
+| `--references-dir` | `references` | 自动模式扫描的参考音频目录（只认 `.wav`，不读取子目录） |
 | `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | 基础模型与微调模型目录 |
 
 ### 接口
 
 | 方法与路径 | 说明 |
 |---|---|
-| `GET /v1/models` | `{"object":"list","data":[{"id","object":"model","created","owned_by":"local"}, ...]}`：包含 `tts-1` 别名和所有有效模型 ID |
+| `GET /v1/models` | `{"object":"list","data":[{"id","object":"model","created","owned_by":"local"}, ...]}`：包含 `tts-1` 别名和所有有效模型 ID；`--reference-mode a` 时追加自动挂载的 `base-<文件名>` 参考音频别名 |
 | `POST /v1/audio/speech` | JSON 请求体，成功返回 `200` 原始音频字节与对应 `Content-Type`；仅全量合成，无流式 |
 
 请求体字段与父项目对齐，未知字段一律拒绝：
@@ -336,8 +341,12 @@ python -m ttsserver --host 127.0.0.1 --port 8000
 | `stream_format` | 仅 `"audio"` | 占位兼容字段，无流式输出 |
 | `language` | `str \| null` | 覆盖服务级默认语种 |
 | `exclude_languages` | `list[str] \| null` | 覆盖服务级排除语种 |
-| `reference_audio` | base64 字符串或数组 | 单段/多段 PCM WAV（解码后校验 WAV 格式，权重归一化混合声纹，需 `reference_encoder.onnx`） |
-| `reference_weights` | `list[float] \| null` | 非负且总和 >0，数量须与 `reference_audio` 一致 |
+| `reference_audio` | base64 字符串或数组 | 单段/多段 PCM WAV（解码后校验 WAV 格式，权重归一化混合声纹，需 `reference_encoder.onnx`）；`strict` 模式禁止该字段（按未知字段返回 400）；`auto` 模式下请求 `base-*` 别名时也禁止同时携带（400） |
+| `reference_weights` | `list[float] \| null` | 非负且总和 >0，数量须与 `reference_audio` 一致；`strict` 模式禁止该字段 |
+
+`--reference-mode auto` 的挂载规则：启动时扫描一次；合格的 WAV 挂载为 `base-<文件名去掉扩展名>` 别名，请求 `model` 填该别名即用基础模型 + 该参考音频（权重固定 1.0）合成；无法读取、过短（≤5s）、过长（≥30s）或与已有模型/其它别名重名的文件会被跳过，并在启动日志打印 `Skipping reference audio ...`；合格音频数量 >64 时启动打印中英双语黄色提示（不建议这样做，但不会阻止启动或截断挂载）。`strict` 模式不扫描目录。
+
+自动模式当前**只挂基础模型（`base`）**；微调模型挂载（例如额外参数控制挂载哪些模型、或按 `finetuned/<ID>/references/` 归属）留待后续，详见 [ROADMAP.md](ROADMAP.md)。
 
 错误统一为 OpenAI 风格 `{"error": {"message", "type": "invalid_request_error", "param", "code"}}`：`400` 参数/格式不支持、`401 invalid_api_key`、`404 model_not_found`、`429 concurrency_full`、`500 internal_error`。
 

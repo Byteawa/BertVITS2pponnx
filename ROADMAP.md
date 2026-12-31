@@ -7,7 +7,7 @@
 - 纯 ONNX Runtime 推理链路、多段 WAV 参考音频克隆、基础/微调模型切换与注册校验
 - ONNX 缺失拒绝启动 / SHA-256 不符红色警告继续；语言识别模型警告回退 + 显式下载参数
 - 有界并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models`）、默认 FIFO 派发 + 可选 `--auto-schedule`、启动前 ONNX 预热
-- OpenAI 兼容 `/v1` 服务（PyAV 编码六格式，默认 mp3；非本机绑定强制 `--api-key`）
+- OpenAI 兼容 `/v1` 服务（PyAV 编码六格式，默认 mp3；非本机绑定强制 `--api-key`；`--reference-mode d|a|strict` 参考音频模式，自动模式把 `references/` 合格 WAV 挂载为 `base-<名称>` 别名）
 - WebUI 中英双语界面（顶栏 `中 / EN` 切换，选择持久化到 `localStorage`）
 - 精确版本锁 [requirements.lock.txt](requirements.lock.txt)
 
@@ -89,6 +89,7 @@
 10. **参考音频增强**：区间裁剪、更多输入格式（现仅 WAV，单段 ≤30 秒）；`/v1` 目前仅接受 base64 PCM WAV。
 11. **批量 / 工程 / 对话 / 自定义词典 / 模型池管理**：父项目 WebUI 有对应接口，子项目为保持轻量刻意未移植，确有需求时再评估。
 12. **运行时配置与 `/v1` 健康探针**：`/v1` 启动参数目前固定，无运行时切换模型/说话人/语种，也无 `/v1/health`、CORS/TLS 配置说明。
+13. **微调模型的参考音频别名挂载**：当前 `--reference-mode auto` 只把合格 WAV 挂载为 `base-<名称>`（仅基础模型）；后续增加显式参数选择要挂载的微调模型（如 `--reference-models`），或约定 `finetuned/<ID>/references/` 按目录归属挂载，避免「模型数 × 音频数」别名乘法与跨模型乱配。
 
 ## 明确不做（设计取舍）
 

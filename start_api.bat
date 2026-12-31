@@ -25,6 +25,7 @@ if /i "%AUTO_SCHEDULE%"=="1" (
     set "SCHEDULE_ARG="
     set "SCHEDULE_STATE=off"
 )
+if not defined REFERENCE_MODE set "REFERENCE_MODE=d"
 set "PYTHON=%~dp0python-3.13.10-embed-amd64\python.exe"
 
 if not exist "%PYTHON%" (
@@ -35,10 +36,10 @@ if not exist "%PYTHON%" (
 )
 
 echo BertVITS2pp OpenAI-compatible TTS API
-echo   URL: http://%HOST%:%PORT%/v1 (concurrency=%CONCURRENCY%, workers=%WORKERS%, auto_schedule=%SCHEDULE_STATE%)
+echo   URL: http://%HOST%:%PORT%/v1 (concurrency=%CONCURRENCY%, workers=%WORKERS%, auto_schedule=%SCHEDULE_STATE%, reference_mode=%REFERENCE_MODE%)
 echo   Press Ctrl+C to stop. Close this window to stop the server.
 echo.
-"%PYTHON%" -X utf8 -m ttsserver --host %HOST% --port %PORT% --workers %WORKERS% --concurrency %CONCURRENCY% %SCHEDULE_ARG% --api-key "%API_KEY%"
+"%PYTHON%" -X utf8 -m ttsserver --host %HOST% --port %PORT% --workers %WORKERS% --concurrency %CONCURRENCY% %SCHEDULE_ARG% --reference-mode "%REFERENCE_MODE%" --api-key "%API_KEY%"
 set "result=%errorlevel%"
 if not "%result%"=="0" pause
 popd
