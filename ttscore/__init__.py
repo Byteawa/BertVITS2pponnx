@@ -4,7 +4,15 @@ Core accepts encoded features and returns waveforms; text segmentation and
 segment scheduling strategies belong to frontends (CLI, WebUI, server).
 """
 
-from .config import DEFAULT_MODEL_DIR, RuntimeConfig, load_config
+from .config import (
+    DEFAULT_MODEL_DIR,
+    RuntimeConfig,
+    ThreadResolution,
+    available_cpu_threads,
+    load_config,
+    resolve_intra_op_threads,
+    thread_clamp_warning,
+)
 from .integrity import (
     ONNX_FILES,
     ONNX_SHA256,
@@ -58,7 +66,9 @@ __all__ = [
     "SegmentPlan",
     "SpeakerBank",
     "SynthOptions",
+    "ThreadResolution",
     "alignment_from_durations",
+    "available_cpu_threads",
     "blend_reference_embeddings",
     "discover_models",
     "expand_prior",
@@ -68,7 +78,9 @@ __all__ = [
     "normalize_reference_weights",
     "plan_segments",
     "reference_embedding",
+    "resolve_intra_op_threads",
     "resolve_model",
+    "thread_clamp_warning",
     "verify_base_onnx",
     "verify_model_onnx",
 ]

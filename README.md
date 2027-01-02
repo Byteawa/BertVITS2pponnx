@@ -10,7 +10,7 @@
 | `finetuned/` | 微调模型目录：每个模型一个子目录（ONNX 与配置被 `.gitignore` 忽略，仅 `README.md` 入库）；CLI 与 WebUI 自动识别 |
 | `ttscore/` | 纯推理核心：会话管理、模型注册与校验、ONNX 完整性（SHA-256）校验、说话人查表、参考音频预处理与声纹编码、前端（G2P + BERT 特征）、`BertVITS2ppCore`、切分规划 |
 | `ttscli/` | 命令行合成（自行负责分句、逐句推理、停顿拼接、全量写 WAV） |
-| `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models` / `--auto-schedule`） |
+| `ttswebui/` | 单页 WebUI + 标准库 HTTP 服务（零新增 Web 依赖）：全量 WAV 合成、页面任务队列（加入队列 / 三列表 / 预览下载删除）、并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models` / `--auto-schedule` / `--threads`） |
 | `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP + PyAV 编码，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
 | `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 2，可选第 1/2/3 参数分别覆盖；支持 `AUTO_SCHEDULE=1` 开启自动调度） |
 | `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数；支持 `AUTO_SCHEDULE=1` 开启自动调度、`REFERENCE_MODE=d\|a\|strict` 设置参考音频模式，默认 `d`） |
@@ -140,6 +140,7 @@ set AUTO_SCHEDULE=1 && start_webui.bat
 python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080 \
   --concurrency 2 --workers 2 --resident-models 2
 # 如需批量感知自动模型调度，在末尾追加 --auto-schedule
+# 如需指定 ONNX Runtime 线程数，追加 --threads 4（省略为自动）
 ```
 
 > **安全提示**：WebUI 默认仅监听 `127.0.0.1`，且没有鉴权。若用 `--host` 绑定非本机地址（`0.0.0.0`、局域网 IP 等），启动时会打印红色警告但不阻止启动；请自行通过防火墙或带访问控制的反向代理限制访问。
@@ -152,6 +153,7 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 | `--workers` | `2` | `1..8` | 同时推理的数量（并行执行推理的槽位）；超出范围拒绝启动 |
 | `--resident-models` | `2` | `1..8` | 同时常驻内存的模型数；超出范围拒绝启动 |
 | `--auto-schedule` | 关 | — | 开启批量感知自动模型调度；默认关闭（按请求到达顺序 FIFO 派发） |
+| `--threads` | 自动（不设置） | 正整数 | ONNX Runtime intra-op 线程数（所有已加载分片共用）；省略时由 ORT 自动决定。超过逻辑核心数（`os.cpu_count()`）时在 stderr 打印中英双语黄色警告并按逻辑核心数启动；设为 `<=0` 拒绝启动。`/api/health` 的 `intra_op_threads`（`null` 表示自动）与 `available_cpu_threads` 反映生效值 |
 
 - 没有独立的等待队列参数：并发数大于同时推理数时，多出的请求**自动排队**，直到有推理槽位空出；例如 `--workers 1 --concurrency 8` 时 1 个请求推理、其余最多 7 个自动排队，第 9 个请求返回 429。
 - 每个合成请求先校验模型并进入有界等待队列；有空闲推理槽位时，默认按**到达顺序（FIFO）**派发；若队首模型当前无法加载（常驻缓存已满且全部在途），会跳过队首、按顺序派发下一个可立即运行的请求，避免空闲槽位空转。
@@ -243,6 +245,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | `--max-chars` | `75` | 单段强制切分字数上限，合法范围 `1..75`，超出报错退出 |
 | `--sentence-pause` | `0.2` | 句间停顿秒数（仅插在相邻段之间，最后一段后不追加；须为有限非负数） |
 | `--clause-pause` | `0.1` | 分句停顿秒数（同上；无标点的硬切分处不插停顿） |
+| `--threads` | 自动（不设置） | ONNX Runtime intra-op 线程数（正整数）；省略时由 ORT 自动决定；超过逻辑核心数时在 stderr 打印中英双语黄色警告并按逻辑核心数运行 |
 
 **默认处理方案小结**
 
@@ -319,6 +322,7 @@ python -m ttsserver --host 127.0.0.1 --port 8000 --reference-mode a
 | `--language` | `auto` | 默认语种；单次请求可用 `language` 覆盖，自动识别排除项可用 `exclude_languages` 覆盖（传 `[]` 重新启用全部语种） |
 | `--concurrency` / `--workers` / `--resident-models` | `2` / `2` / `2` | 与 WebUI 相同的并发数、同时推理数与常驻模型数（范围 `1..255` / `1..8` / `1..8`，且并发数 ≥ 同时推理数）；并发超出推理数时自动排队 |
 | `--auto-schedule` | 关 | 与 WebUI 相同的批量感知自动调度开关；默认关闭，按请求到达顺序 FIFO 派发 |
+| `--threads` | 自动（不设置） | 与 WebUI 相同的 ONNX Runtime intra-op 线程数：正整数，省略由 ORT 自动决定；超过逻辑核心数时在 stderr 打印中英双语黄色警告并按逻辑核心数启动 |
 | `--reference-mode` | `d`（`default`） | 参考音频模式：`d`/`default` 保持现状（标准 TTS 与内联 `reference_audio` 克隆都可用）；`a`/`auto` 扫描 `--references-dir` 下时长严格 `>5s` 且 `<30s` 的可读 PCM WAV，挂载为 `base-<文件名去掉扩展名>` 模型别名（仅挂基础模型）；`s`/`strict` 只接受 OpenAI 标准协议，请求带 `reference_audio` 或 `reference_weights` 返回 400 |
 | `--references-dir` | `references` | 自动模式扫描的参考音频目录（只认 `.wav`，不读取子目录） |
 | `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | 基础模型与微调模型目录 |
@@ -402,14 +406,14 @@ Path("speech.wav").write_bytes(speech.content)
 python-3.13.10-embed-amd64/python.exe -m unittest discover -s tests -v
 ```
 
-覆盖：ONNX 完整性校验与模型注册（临时目录假分片：缺失拒绝启动 / 哈希不符仅警告 / 微调本地覆盖不按基础哈希判定）、`/v1` 协议字段与边界（默认值、未知字段、权重与参考音频、`strict` 模式）、PyAV 六格式编码（文件头、MIME、采样率、时长）、并发调度（注入假合成器：默认 FIFO、队首阻塞跳过、`--auto-schedule` 的积压/老化/liveness 回退、LRU 驱逐、并发上限与 429、加载失败唤醒、预热）、HTTP 集成（临时端口：`/v1/models`、401/404/429、`/api/health`、`/api/synthesize`）、参考音频自动挂载扫描与 >64 黄色提示。
+覆盖：ONNX 完整性校验与模型注册（临时目录假分片：缺失拒绝启动 / 哈希不符仅警告 / 微调本地覆盖不按基础哈希判定）、`/v1` 协议字段与边界（默认值、未知字段、权重与参考音频、`strict` 模式）、PyAV 六格式编码（文件头、MIME、采样率、时长）、并发调度（注入假合成器：默认 FIFO、队首阻塞跳过、`--auto-schedule` 的积压/老化/liveness 回退、LRU 驱逐、并发上限与 429、加载失败唤醒、预热）、HTTP 集成（临时端口：`/v1/models`、401/404/429、`/api/health`、`/api/synthesize`）、参考音频自动挂载扫描与 >64 黄色提示、ONNX 线程数参数（解析/超限 clamp 与双语警告/三入口参数/health 字段）。
 
-真实模型慢测默认跳过，显式开启：先 `set BV2_RUN_SLOW=1`，再运行 `python-3.13.10-embed-amd64/python.exe -m unittest tests.test_slow -v`（加载基础模型并合成「你好」）。
+真实模型慢测默认跳过，显式开启：先 `set BV2_RUN_SLOW=1`，再运行 `python-3.13.10-embed-amd64/python.exe -m unittest tests.test_slow -v`（加载基础模型并合成「你好」，并验证 `--threads` 对应值写入 `SessionOptions`）。
 
 ## 已知限制
 
 - **参考音频克隆**支持 1~N 段 WAV 按权重混合（CLI `--reference-weights` / WebUI 每段权重），未做区间裁剪；每段建议 3~10 秒清晰单人语音，最长 30 秒；克隆效果取决于参考音频是否接近训练数据分布。仅支持 WAV：WebUI 上传与 `references/` 只接受 `.wav`（浏览器解码并重采样为 44.1k 单声道），CLI 支持 PCM 8/16/24/32-bit WAV（其他格式需先转 WAV）；CLI 使用线性重采样，与旧版 torchaudio 重采样可能有细微差异。WebUI 请求体上限 64 MiB（约 18 段 30 秒满长 PCM16）。
-- 内嵌 `onnxruntime 1.32` 仅提供 `CPUExecutionProvider`；GPU 加速需另装 `onnxruntime-gpu` / `onnxruntime-directml` 并传 `providers`。
+- 内嵌 `onnxruntime 1.32` 仅提供 `CPUExecutionProvider`；ONNX Runtime 的 intra-op 线程数可在 CLI / WebUI / `/v1` 服务用 `--threads` 指定（超过逻辑核心数会黄色警告并按逻辑核心数启动，默认由 ORT 自动决定）；GPU 加速需另装 `onnxruntime-gpu` / `onnxruntime-directml` 并传 `providers`。
 - 声码器与 BERT 均为 FP32；量化 / FP16 尚未启用。
 - `tokenizers` 必须 `<1`（见上）。
 - 微调模型需与基础模型架构兼容（`bert_channels` 与基础 BERT `hidden_size` 一致；采样率等以各自 `audio_config.json` 为准）；本轮未提供从微调 checkpoint 导出/打包到 `finetuned/` 的脚本。

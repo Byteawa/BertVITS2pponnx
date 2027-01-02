@@ -28,7 +28,11 @@ from ttscore import (
     plan_segments,
     resolve_model,
 )
-from ttscore.config import DEFAULT_MODEL_DIR
+from ttscore.config import (
+    DEFAULT_MODEL_DIR,
+    available_cpu_threads,
+    resolve_intra_op_threads,
+)
 from ttscore.frontend.text import TextFrontend
 from ttscore.integrity import verify_base_onnx, verify_model_onnx
 from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
@@ -196,8 +200,17 @@ class WebUIOptions:
 class WebUISynthesizer:
     """Hold WebUI-specific full synthesis strategy on top of pure core."""
 
-    def __init__(self, model_dir: str | Path | None = None, *, core: BertVITS2ppCore | None = None) -> None:
-        self.core = core if core is not None else BertVITS2ppCore(model_dir or DEFAULT_MODEL_DIR)
+    def __init__(
+        self,
+        model_dir: str | Path | None = None,
+        *,
+        core: BertVITS2ppCore | None = None,
+        intra_op_num_threads: int | None = None,
+    ) -> None:
+        self.intra_op_num_threads = intra_op_num_threads
+        self.core = core if core is not None else BertVITS2ppCore(
+            model_dir or DEFAULT_MODEL_DIR, intra_op_num_threads=intra_op_num_threads,
+        )
         self._frontend: TextFrontend | None = None
 
     @property
@@ -312,6 +325,7 @@ class WebUIModelManager:
         resident_models: int = DEFAULT_RESIDENT_MODELS,
         concurrency: int = DEFAULT_CONCURRENCY,
         auto_schedule: bool = False,
+        intra_op_num_threads: int | None = None,
         synthesizer_factory: Callable[[Path], WebUISynthesizer] | None = None,
     ) -> None:
         if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
@@ -331,6 +345,7 @@ class WebUIModelManager:
             )
         if type(auto_schedule) is not bool:
             raise ValueError(f"auto_schedule must be a bool, got {auto_schedule!r}")
+        self.intra_op_num_threads = resolve_intra_op_threads(intra_op_num_threads).effective
         self.base_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else DEFAULT_MODEL_DIR
         self.finetuned_dir = (
             Path(finetuned_dir).expanduser().resolve() if finetuned_dir is not None else FINETUNED_DIR
@@ -339,7 +354,7 @@ class WebUIModelManager:
         self.resident_models = resident_models
         self.concurrency = concurrency
         self.auto_schedule = auto_schedule
-        self._synthesizer_factory = synthesizer_factory or WebUISynthesizer
+        self._synthesizer_factory = synthesizer_factory
         self._lock = threading.RLock()
         self._waiting: deque[_Job] = deque()
         self._models: OrderedDict[tuple[str, str], WebUISynthesizer] = OrderedDict()
@@ -410,6 +425,8 @@ class WebUIModelManager:
             "workers": self.workers,
             "resident_models": self.resident_models,
             "auto_schedule": self.auto_schedule,
+            "intra_op_threads": self.intra_op_num_threads,
+            "available_cpu_threads": available_cpu_threads(),
             "loaded_models": loaded,
             "language_model": {
                 "path": str(DEFAULT_LANGUAGE_MODEL_PATH),
@@ -452,7 +469,12 @@ class WebUIModelManager:
                 del evicted
                 gc.collect()
             try:
-                synthesizer = self._synthesizer_factory(target[1])
+                if self._synthesizer_factory is None:
+                    synthesizer = WebUISynthesizer(
+                        target[1], intra_op_num_threads=self.intra_op_num_threads,
+                    )
+                else:
+                    synthesizer = self._synthesizer_factory(target[1])
             except Exception as exc:  # model failed to load: fail its queued jobs, keep serving others
                 self._fail_waiting_locked(target, exc)
                 return False

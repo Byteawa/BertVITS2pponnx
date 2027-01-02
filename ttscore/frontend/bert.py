@@ -22,6 +22,7 @@ class BertFeatureExtractor:
         sessions: OnnxSessions | None = None,
         tokenizer_path: str | Path | None = None,
         shared_dir: str | Path | None = None,
+        intra_op_num_threads: int | None = None,
     ) -> None:
         self.model_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else DEFAULT_MODEL_DIR
         self.shared_dir = Path(shared_dir).expanduser().resolve() if shared_dir is not None else DEFAULT_MODEL_DIR
@@ -36,7 +37,9 @@ class BertFeatureExtractor:
         if sessions is not None:
             self.sessions = sessions
         else:
-            self.sessions = OnnxSessions(self.model_dir, shared_dir=self.shared_dir)
+            self.sessions = OnnxSessions(
+                self.model_dir, shared_dir=self.shared_dir, intra_op_num_threads=intra_op_num_threads,
+            )
 
         if tokenizer_path is not None:
             path = Path(tokenizer_path)

@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ttscore.audio import read_wav  # noqa: E402
+from ttscore.config import resolve_intra_op_threads, thread_clamp_warning  # noqa: E402
 from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (  # noqa: E402
     DEFAULT_LANGUAGE_MODEL_PATH,
     model_status,
@@ -415,7 +416,7 @@ class SpeechHandler(BaseHTTPRequestHandler):
         self._handle("POST")
 
 
-def build_service(args: argparse.Namespace) -> SpeechService:
+def build_service(args: argparse.Namespace, *, intra_op_num_threads: int | None = None) -> SpeechService:
     excluded = tuple(part.strip() for part in args.exclude_languages if part.strip())
     manager = WebUIModelManager(
         model_dir=args.model_dir,
@@ -425,6 +426,7 @@ def build_service(args: argparse.Namespace) -> SpeechService:
         resident_models=args.resident_models,
         concurrency=args.concurrency,
         auto_schedule=args.auto_schedule,
+        intra_op_num_threads=intra_op_num_threads,
     )
     scan = ReferenceScan()
     if args.reference_mode == "auto":
@@ -499,6 +501,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--auto-schedule", action="store_true",
                         help="Enable batch-aware automatic model scheduling instead of arrival-order (FIFO) dispatch")
     parser.add_argument(
+        "--threads", type=int, default=None, metavar="N",
+        help=(
+            "ONNX Runtime intra-op threads (positive integer); omit for ORT automatic. "
+            "Values above the logical CPU count warn in yellow and start at the logical CPU count"
+        ),
+    )
+    parser.add_argument(
         "--reference-mode",
         type=_reference_mode,
         default=DEFAULT_REFERENCE_MODE,
@@ -517,13 +526,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        thread_resolution = resolve_intra_op_threads(args.threads)
         if not _is_loopback(args.host) and not args.api_key:
             raise ValueError("Refusing to start on a public address without --api-key")
-        service = build_service(args)
+        service = build_service(args, intra_op_num_threads=thread_resolution.effective)
     except (ValueError, FileNotFoundError, OSError) as exc:
         _red_stderr(f"[API] Cannot start server: {exc}")
         return 1
 
+    thread_warning = thread_clamp_warning(thread_resolution, "[API]")
+    if thread_warning is not None:
+        for line in thread_warning:
+            _yellow_stderr(line)
     _startup_warnings(args.model_dir)
     _report_reference_scan(service)
     try:
@@ -536,6 +550,7 @@ def main(argv: list[str] | None = None) -> int:
         f"(default_model={service.manager.default_id}, speaker={service.default_voice}, "
         f"language={service.language}, concurrency={args.concurrency}, workers={args.workers}, "
         f"auto_schedule={'on' if args.auto_schedule else 'off'}, "
+        f"threads={thread_resolution.log_value}, "
         f"reference_mode={args.reference_mode}, reference_aliases={len(service.reference_scan.aliases)}, "
         f"warmup={warmup_seconds:.2f}s)",
         flush=True,

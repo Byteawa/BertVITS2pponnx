@@ -144,6 +144,7 @@ def make_manager(
     workers: int = 1,
     resident_models: int = 2,
     concurrency: int | None = None,
+    intra_op_num_threads: int | None = None,
     factory=None,
 ):
     """Build a WebUIModelManager on throwaway base/ft_a/ft_b folders with injected synthesizers.
@@ -172,6 +173,7 @@ def make_manager(
         resident_models=resident_models,
         concurrency=concurrency if concurrency is not None else max(workers, 2),
         auto_schedule=auto_schedule,
+        intra_op_num_threads=intra_op_num_threads,
         synthesizer_factory=factory or default_factory,
     )
     return manager, base_dir, ft_root, instances

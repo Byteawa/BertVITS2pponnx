@@ -10,7 +10,7 @@ A pure ONNX Runtime inference implementation of the parent project [BertVITS2pp]
 | `finetuned/` | Fine-tuned model directory: one subfolder per model (ONNX and configs ignored by `.gitignore`, only `README.md` tracked); auto-detected by the CLI and WebUI |
 | `ttscore/` | Pure inference core: session management, model registry and validation, ONNX integrity (SHA-256) checks, speaker lookup, reference audio preprocessing and speaker embedding, frontend (G2P + BERT features), `BertVITS2ppCore`, segmentation planning |
 | `ttscli/` | Command-line synthesis (handles sentence splitting, per-segment inference, pause stitching and full WAV output) |
-| `ttswebui/` | Single-page WebUI + standard-library HTTP server (zero extra web dependencies): full WAV synthesis, in-page task queue (add to queue / three lists / preview, download, delete), concurrency and simultaneous-inference scheduling (`--concurrency` / `--workers` / `--resident-models` / `--auto-schedule`) |
+| `ttswebui/` | Single-page WebUI + standard-library HTTP server (zero extra web dependencies): full WAV synthesis, in-page task queue (add to queue / three lists / preview, download, delete), concurrency and simultaneous-inference scheduling (`--concurrency` / `--workers` / `--resident-models` / `--auto-schedule` / `--threads`) |
 | `ttsserver/` | OpenAI-compatible `/v1` speech service (standard-library HTTP + PyAV encoding, reusing `WebUIModelManager` scheduling and ONNX checks): `GET /v1/models`, `POST /v1/audio/speech` |
 | `start_webui.bat` | One-click Windows WebUI launcher (default port `18080`, workers 2, concurrency 2; optional 1st/2nd/3rd arguments override them; `AUTO_SCHEDULE=1` enables auto scheduling) |
 | `start_api.bat` | One-click Windows OpenAI-compatible API launcher (default port `18000`; optional 1st/2nd/3rd/4th arguments override port, API key, workers, concurrency; `AUTO_SCHEDULE=1` enables auto scheduling; `REFERENCE_MODE=d\|a\|strict` selects the reference audio mode, default `d`) |
@@ -140,6 +140,7 @@ Equivalent manual command:
 python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port 18080 \
   --concurrency 2 --workers 2 --resident-models 2
 # Append --auto-schedule to enable batch-aware automatic model scheduling
+# Append --threads 4 to set ONNX Runtime threads (omitted = automatic)
 ```
 
 > **Security note**: The WebUI listens on `127.0.0.1` only by default and has **no authentication**. Binding to a non-loopback address (`0.0.0.0`, a LAN IP, etc.) via `--host` prints a red warning at startup without blocking it; restrict access yourself with a firewall or an access-controlled reverse proxy.
@@ -152,6 +153,7 @@ python-3.13.10-embed-amd64/python.exe ttswebui/server.py --host 127.0.0.1 --port
 | `--workers` | `2` | `1..8` | Number of simultaneous inference slots; out-of-range refuses startup |
 | `--resident-models` | `2` | `1..8` | Maximum models kept in memory at once; out-of-range refuses startup |
 | `--auto-schedule` | off | — | Enable batch-aware automatic model scheduling; off by default (arrival-order FIFO dispatch) |
+| `--threads` | auto (unset) | positive integer | ONNX Runtime intra-op threads (shared by all loaded shards); ORT decides when omitted. Values above the logical CPU count (`os.cpu_count()`) print bilingual yellow warnings to stderr and start at the logical CPU count; `<=0` refuses startup. `/api/health` exposes `intra_op_threads` (`null` = automatic) and `available_cpu_threads` |
 
 - There is no separate queue-size flag: when concurrency exceeds workers, extra requests are **queued automatically** until an inference slot frees up; e.g. `--workers 1 --concurrency 8` runs 1 request and queues up to 7 more, with the 9th receiving 429.
 - Each synthesis request validates the model and enters a bounded waiting queue; when a slot is free it is dispatched in **arrival order (FIFO)** by default. If the head job's model cannot currently be loaded (resident cache full and all resident models in flight), the head is skipped and the next immediately runnable job is dispatched so slots do not idle.
@@ -243,6 +245,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | `--max-chars` | `75` | Hard per-segment character limit, valid range `1..75`; out-of-range exits with an error |
 | `--sentence-pause` | `0.2` | Pause in seconds between sentences (only inserted between adjacent segments, never after the last; must be finite and non-negative) |
 | `--clause-pause` | `0.1` | Pause in seconds between clauses (same; not inserted at hard splits without punctuation) |
+| `--threads` | auto (unset) | ONNX Runtime intra-op threads (positive integer); ORT decides when omitted; values above the logical CPU count print bilingual yellow warnings to stderr and run at the logical CPU count |
 
 **Default behavior summary**
 
@@ -319,6 +322,7 @@ Common flags:
 | `--language` | `auto` | Default language; overridden per request by `language`, and auto-detection exclusions by `exclude_languages` (pass `[]` to re-enable all languages) |
 | `--concurrency` / `--workers` / `--resident-models` | `2` / `2` / `2` | Same as WebUI: concurrency, simultaneous inference and resident models (ranges `1..255` / `1..8` / `1..8`, concurrency ≥ workers); excess requests queue automatically |
 | `--auto-schedule` | off | Same batch-aware automatic scheduling switch as WebUI; off by default (arrival-order FIFO dispatch) |
+| `--threads` | auto (unset) | Same ONNX Runtime intra-op thread count as WebUI: positive integer, ORT automatic when omitted; values above the logical CPU count print bilingual yellow warnings to stderr and start at the logical CPU count |
 | `--reference-mode` | `d` (`default`) | Reference audio mode: `d`/`default` keeps the status quo (standard TTS plus inline `reference_audio` cloning); `a`/`auto` scans `--references-dir` for readable PCM WAVs strictly `>5s` and `<30s` and mounts them as `base-<stem>` model aliases (base model only); `s`/`strict` accepts the standard OpenAI schema only and returns 400 when a request sends `reference_audio` or `reference_weights` |
 | `--references-dir` | `references` | Reference audio folder scanned in auto mode (`.wav` only, no subfolders) |
 | `--model-dir` / `--finetuned-dir` | `models` / `finetuned` | Base and fine-tuned model directories |
@@ -402,14 +406,14 @@ Pure standard-library `unittest`; no real ONNX loading, no network and no touchi
 python-3.13.10-embed-amd64/python.exe -m unittest discover -s tests -v
 ```
 
-Covers: ONNX integrity and model registry (throwaway fake shards: missing refuses startup / hash mismatch is warning-only / fine-tuned local overrides are not base-hashed), `/v1` protocol fields and bounds (defaults, unknown fields, weights and reference audio, `strict` mode), PyAV six-format encoding (magic, MIME, sample rate, duration), scheduling (injected fake synthesizer: default FIFO, blocked-head skip, `--auto-schedule` backlog/aging/liveness fallback, LRU eviction, concurrency limit and 429, load-failure wakeup, warmup), HTTP integration (ephemeral ports: `/v1/models`, 401/404/429, `/api/health`, `/api/synthesize`), reference audio auto-mount scanning and the >64 yellow warning.
+Covers: ONNX integrity and model registry (throwaway fake shards: missing refuses startup / hash mismatch is warning-only / fine-tuned local overrides are not base-hashed), `/v1` protocol fields and bounds (defaults, unknown fields, weights and reference audio, `strict` mode), PyAV six-format encoding (magic, MIME, sample rate, duration), scheduling (injected fake synthesizer: default FIFO, blocked-head skip, `--auto-schedule` backlog/aging/liveness fallback, LRU eviction, concurrency limit and 429, load-failure wakeup, warmup), HTTP integration (ephemeral ports: `/v1/models`, 401/404/429, `/api/health`, `/api/synthesize`), reference audio auto-mount scanning and the >64 yellow warning, and the ONNX thread flag (parsing, excess clamping with bilingual warnings, flags on all three entry points, health fields).
 
 Real-model slow checks are skipped by default; enable them with `set BV2_RUN_SLOW=1` and run `python -m unittest tests.test_slow -v` (loads the base model and synthesizes "你好").
 
 ## Known limitations
 
 - **Reference audio cloning** supports 1~N WAV clips blended by weight (CLI `--reference-weights` / WebUI per-clip weights), with no range trimming; 3–10 s of clear single-speaker speech is recommended, max 30 s per clip; cloning quality depends on how closely the reference matches the training distribution. WAV only: WebUI upload and `references/` accept only `.wav` (browser decodes and resamples to 44.1k mono), while the CLI supports PCM 8/16/24/32-bit WAV (convert other formats to WAV first); the CLI uses linear resampling, which may differ slightly from legacy torchaudio resampling. WebUI request body limit is 64 MiB (~18 clips of full 30 s PCM16).
-- The bundled `onnxruntime 1.32` provides only `CPUExecutionProvider`; GPU acceleration requires installing `onnxruntime-gpu` / `onnxruntime-directml` separately and passing `providers`.
+- The bundled `onnxruntime 1.32` provides only `CPUExecutionProvider`; the ONNX Runtime intra-op thread count can be set with `--threads` on the CLI, WebUI and `/v1` server (values above the logical CPU count warn in yellow and start at the logical CPU count; ORT decides by default); GPU acceleration requires installing `onnxruntime-gpu` / `onnxruntime-directml` separately and passing `providers`.
 - The vocoder and BERT are FP32; quantization / FP16 are not enabled.
 - `tokenizers` must be `<1` (see above).
 - Fine-tuned models must be architecture-compatible with the base model (`bert_channels` equal to the base BERT `hidden_size`; sample rate etc. come from their own `audio_config.json`); no script is provided to export/package a fine-tuned checkpoint into `finetuned/`.

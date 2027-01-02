@@ -7,6 +7,7 @@
 - 纯 ONNX Runtime 推理链路、多段 WAV 参考音频克隆、基础/微调模型切换与注册校验
 - ONNX 缺失拒绝启动 / SHA-256 不符红色警告继续；语言识别模型警告回退 + 显式下载参数
 - 有界并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models`）、默认 FIFO 派发 + 可选 `--auto-schedule`、启动前 ONNX 预热
+- ONNX Runtime 线程数启动参数（`--threads`，CLI / WebUI / `/v1` 统一）：省略由 ORT 自动决定；超过逻辑核心数（`os.cpu_count()`）时中英双语黄字警告并按逻辑核心数启动；`/api/health` 暴露 `intra_op_threads` 与 `available_cpu_threads`
 - OpenAI 兼容 `/v1` 服务（PyAV 编码六格式，默认 mp3；非本机绑定强制 `--api-key`；`--reference-mode d|a|strict` 参考音频模式，自动模式把 `references/` 合格 WAV 挂载为 `base-<名称>` 别名）
 - WebUI 中英双语界面（顶栏 `中 / EN` 切换，选择持久化到 `localStorage`）
 - 内嵌环境可跑的 `unittest` 回归测试（`tests/`：完整性、`/v1` 协议、PyAV 六格式、并发调度、HTTP 集成、参考音频模式；真实模型慢测默认跳过）
@@ -14,11 +15,11 @@
 
 ## 推荐顺序
 
-> 当前状态：推理链路、WebUI、`/v1` 服务、并发调度、ONNX 校验、参考音频模式（`d|a|strict`）、依赖锁与 `tests/` 回归测试都已完成，**功能上够用，下一步缺的是性能余量与发布工程化**。以下按「收益 / 成本」排序，编号对应下文条目。
+> 当前状态：推理链路、WebUI、`/v1` 服务、并发调度、ONNX 校验、参考音频模式（`d|a|strict`）、依赖锁、`tests/` 回归测试与 ONNX 线程数参数（`--threads`）都已完成，**功能上够用，下一步缺的是性能实测与发布工程化**。以下按「收益 / 成本」排序，编号对应下文条目。
 
 ### 第一梯队 · 先做（成本低、立刻受益）
 
-1. **线程数 / providers 透传（P2-4）**：`OnnxSessions` 已支持 `intra_op_num_threads`，只差启动参数与实测；在纯 CPU 环境这是**成本最低的 RTF 优化点**。需要给出 `workers × threads` 的推荐组合，避免 CPU 核心超售。
+1. **线程数实测与推荐组合（P2-4 收尾）**：`--threads` 参数已落地；补充 `--workers × --threads` 在典型 CPU 上的 RTF / 内存对比，给出默认推荐（避免 CPU 核心超售）。`providers` 透传等有 GPU 环境再做。
 2. **排队超时与取消（P1-3）**：长队列下浏览器断开或客户端超时会白占推理槽位；补等待超时与服务端取消，并用 `tests/` 的假合成器测试兜底计数与 liveness。
 3. **量化预研（P2-5 第一步）**：只做两件事——`bert.onnx`（915 MB、占总权重约 77%）的 FP16 与动态 int8，以及 `dec.onnx` 的 weight-normalization 折叠；固定文本 + 种子对比输出/RTF/体积。确认无显著退化后再谈变体加载与哈希表。`enc_p`/`flow`/`dec` 的 int8 与 `dp`/`reference_encoder` 的量化不进入第一梯队。
 
@@ -31,13 +32,13 @@
 
 ### 第三梯队 · 暂缓 / 等条件成熟
 
-- **GPU 与量化后端扩展（P2-5 后续）**：当前内嵌 `onnxruntime` 为纯 CPU 包，等有 GPU 环境再评估 `providers` 与 FP16 实际加速。
+- **GPU 与量化后端扩展（P2-4 `providers` / P2-5 后续）**：当前内嵌 `onnxruntime` 为纯 CPU 包，等有 GPU 环境再评估 `--providers` 透传与 FP16 实际加速。
 - **任务持久化与浏览器内存治理（P3-8）**、**参考音频裁剪与格式扩展（P4-10）**、**批量/工程/词典/模型池（P4-11）**：体验向，按实际需求触发。
 - **运行时配置与 `/v1/health`（P4-12）**：有外部编排/监控需求再做。
 
 ### 建议节奏
 
-- **M1**：P2-4 线程数透传与基准 → P1-3 排队超时取消 → P2-5 bert/dec 量化预研。
+- **M1**：线程数 `workers × threads` 实测 → P1-3 排队超时取消 → P2-5 bert/dec 量化预研。
 - **M2**：P1-1 WebUI 鉴权 → P4-13 微调参考音频挂载 → P4-9 微调导出脚本。
 - **M3**：P3-6 / P3-7 打包分发与 CI → 其余按需求。
 
@@ -55,10 +56,10 @@
 
 ## P2 · 性能与可调优
 
-### 4. 暴露 `providers` 与 `intra_op_num_threads`
-- **现状**：`ttscore/sessions.py` 的 `OnnxSessions.__init__` **已支持**这两个参数（默认 `["CPUExecutionProvider"]` 与 ORT 自动线程数），但未从 CLI / WebUI / `/v1` 启动参数透传；内嵌 `onnxruntime 1.32` 仅提供 CPU 执行提供者。
-- **方案**：增加启动参数 → 透传至 `BertVITS2ppCore` 与 `ttscore/frontend/bert.py` → 参数合法性校验 → README 说明。线程数需与 `--workers` 配合考虑（峰值约为 `workers × intra_op_num_threads`）。
-- **验收**：`--intra-op-num-threads N` 生效；安装兼容 GPU 包后 `--providers` 可切换；默认值与现有行为一致。
+### 4. 暴露 `providers` 与 `intra_op_num_threads`（线程数已完成）
+- **现状**：`ttscore/sessions.py` 的 `OnnxSessions.__init__` 支持 `providers` 与 `intra_op_num_threads`。线程数已通过 `--threads` 从 CLI / WebUI / `/v1` 透传到 `BertVITS2ppCore`（WebUI 多模型由 `WebUISynthesizer` 传给各模型；BERT 前端复用同一 `OnnxSessions`）；省略时保持 ORT 自动，超过 `os.cpu_count()` 时中英双语黄色警告并按逻辑核心数启动，`/api/health` 暴露 `intra_op_threads` / `available_cpu_threads`。**`providers` 仍未从启动参数透传**；内嵌 `onnxruntime 1.32` 仅提供 `CPUExecutionProvider`。
+- **方案**：GPU 环境就绪后增加 `--providers` 启动参数 → 透传至 `BertVITS2ppCore` 与 `ttscore/frontend/bert.py` → 参数合法性校验（与 `OnnxSessions` 一致）→ README 说明；线程数仍需与 `--workers` 配合考虑（峰值约为 `workers × intra_op_num_threads`）。
+- **验收**：`--threads N` 已生效（见 [VERIFICATION.md](VERIFICATION.md)）；安装兼容 GPU 包后 `--providers` 可切换；默认值与现有行为一致。
 
 ### 5. FP16 / 量化 / GPU 后端
 

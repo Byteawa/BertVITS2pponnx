@@ -21,7 +21,9 @@ from ttscore import (
     SynthOptions,
     discover_models,
     normalize_reference_weights,
+    resolve_intra_op_threads,
     resolve_model,
+    thread_clamp_warning,
 )
 from ttscore.audio import write_wav
 from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
@@ -85,6 +87,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-chars", type=int, default=MAX_SEGMENT_CHARS, help=f"Hard segment cap (<= {MAX_SEGMENT_CHARS})")
     parser.add_argument("--sentence-pause", type=float, default=0.2)
     parser.add_argument("--clause-pause", type=float, default=0.1)
+    parser.add_argument(
+        "--threads",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "ONNX Runtime intra-op threads (positive integer); omit for ORT automatic. "
+            "Values above the logical CPU count warn in yellow and start at the logical CPU count"
+        ),
+    )
     return parser
 
 
@@ -108,8 +120,8 @@ def print_models(finetuned_dir: str) -> None:
             print(f"    warning: {warning}")
 
 
-def _write_red_stderr(message: str) -> None:
-    """Print a warning in red on a terminal (plain text when stderr is redirected)."""
+def _write_colored_stderr(message: str, code: int = 31) -> None:
+    """Print a warning in color on a terminal (plain text when stderr is redirected)."""
     if sys.stderr.isatty():
         if os.name == "nt":
             try:
@@ -122,9 +134,17 @@ def _write_red_stderr(message: str) -> None:
                     kernel32.SetConsoleMode(handle, mode.value | 0x0004)
             except Exception:
                 pass
-        message = f"\x1b[31m{message}\x1b[0m"
+        message = f"\x1b[{code}m{message}\x1b[0m"
     sys.stderr.write(message + "\n")
     sys.stderr.flush()
+
+
+def _write_red_stderr(message: str) -> None:
+    _write_colored_stderr(message, 31)
+
+
+def _write_yellow_stderr(message: str) -> None:
+    _write_colored_stderr(message, 33)
 
 
 def report_model_integrity(integrity) -> None:
@@ -200,6 +220,14 @@ def main(argv=None) -> int:
         raise SystemExit("Provide text or --features")
     validate_reference_args(args)
     try:
+        thread_resolution = resolve_intra_op_threads(args.threads)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    thread_warning = thread_clamp_warning(thread_resolution, "[CLI]")
+    if thread_warning is not None:
+        for line in thread_warning:
+            _write_yellow_stderr(line)
+    try:
         model_label, model_path = resolve_cli_model(args)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
@@ -212,7 +240,9 @@ def main(argv=None) -> int:
         seed=args.seed,
     )
     try:
-        core = BertVITS2ppCore(model_path, options=options)
+        core = BertVITS2ppCore(
+            model_path, options=options, intra_op_num_threads=thread_resolution.effective,
+        )
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
     report_model_integrity(core.integrity)

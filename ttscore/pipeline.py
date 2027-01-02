@@ -71,6 +71,7 @@ class BertVITS2ppCore:
         sessions: OnnxSessions | None = None,
         speakers: SpeakerBank | None = None,
         options: SynthOptions | None = None,
+        intra_op_num_threads: int | None = None,
     ) -> None:
         self.config = load_config(model_dir)
         self.integrity = verify_model_onnx(self.config.model_dir, shared_dir=self.config.shared_dir)
@@ -82,7 +83,11 @@ class BertVITS2ppCore:
         if sessions is not None:
             self.sessions = sessions
         else:
-            self.sessions = OnnxSessions(self.config.model_dir, shared_dir=self.config.shared_dir)
+            self.sessions = OnnxSessions(
+                self.config.model_dir,
+                shared_dir=self.config.shared_dir,
+                intra_op_num_threads=intra_op_num_threads,
+            )
         self.speakers = speakers if speakers is not None else SpeakerBank.from_dir(self.config.model_dir)
         self.options = options if options is not None else SynthOptions()
 

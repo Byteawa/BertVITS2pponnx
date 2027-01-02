@@ -23,6 +23,10 @@ if /i "%AUTO_SCHEDULE%"=="1" (
     set "SCHEDULE_ARG="
     set "SCHEDULE_STATE=off"
 )
+set "THREADS_ARG="
+set "THREADS_STATE=auto"
+if defined THREADS set "THREADS_ARG=--threads %THREADS%"
+if defined THREADS set "THREADS_STATE=%THREADS%"
 set "PYTHON=%~dp0python-3.13.10-embed-amd64\python.exe"
 
 if not exist "%PYTHON%" (
@@ -33,10 +37,10 @@ if not exist "%PYTHON%" (
 )
 
 echo BertVITS2pp WebUI
-echo   URL: http://%HOST%:%PORT%/ (concurrency=%CONCURRENCY%, workers=%WORKERS%, auto_schedule=%SCHEDULE_STATE%)
+echo   URL: http://%HOST%:%PORT%/ (concurrency=%CONCURRENCY%, workers=%WORKERS%, auto_schedule=%SCHEDULE_STATE%, threads=%THREADS_STATE%)
 echo   Press Ctrl+C to stop. Close this window to stop the server.
 echo.
-"%PYTHON%" -X utf8 "ttswebui\server.py" --host %HOST% --port %PORT% --workers %WORKERS% --concurrency %CONCURRENCY% %SCHEDULE_ARG%
+"%PYTHON%" -X utf8 "ttswebui\server.py" --host %HOST% --port %PORT% --workers %WORKERS% --concurrency %CONCURRENCY% %SCHEDULE_ARG% %THREADS_ARG%
 set "result=%errorlevel%"
 if not "%result%"=="0" pause
 popd

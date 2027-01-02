@@ -16,7 +16,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ttscore import FINETUNED_DIR
+from ttscore import FINETUNED_DIR, resolve_intra_op_threads, thread_clamp_warning
 from ttscore.integrity import verify_base_onnx
 from ttscore.frontend.tokenizer.gpt_sovits_tokenizer import (
     DEFAULT_LANGUAGE_MODEL_PATH,
@@ -84,8 +84,8 @@ def report_public_bind_warning(host: str, port: int) -> None:
     )
 
 
-def _write_red_stderr(message: str) -> None:
-    """Print a warning in red on a terminal (plain text when stderr is redirected)."""
+def _write_colored_stderr(message: str, code: int = 31) -> None:
+    """Print a warning in color on a terminal (plain text when stderr is redirected)."""
     if sys.stderr.isatty():
         if os.name == "nt":
             try:
@@ -98,9 +98,17 @@ def _write_red_stderr(message: str) -> None:
                     kernel32.SetConsoleMode(handle, mode.value | 0x0004)
             except Exception:
                 pass
-        message = f"\x1b[31m{message}\x1b[0m"
+        message = f"\x1b[{code}m{message}\x1b[0m"
     sys.stderr.write(message + "\n")
     sys.stderr.flush()
+
+
+def _write_red_stderr(message: str) -> None:
+    _write_colored_stderr(message, 31)
+
+
+def _write_yellow_stderr(message: str) -> None:
+    _write_colored_stderr(message, 33)
 
 
 class WebUIHandler(BaseHTTPRequestHandler):
@@ -237,6 +245,7 @@ def create_server(
     resident_models: int = DEFAULT_RESIDENT_MODELS,
     concurrency: int = DEFAULT_CONCURRENCY,
     auto_schedule: bool = False,
+    intra_op_num_threads: int | None = None,
 ) -> ThreadingHTTPServer:
     report_public_bind_warning(host, port)
     manager = WebUIModelManager(
@@ -247,6 +256,7 @@ def create_server(
         resident_models=resident_models,
         concurrency=concurrency,
         auto_schedule=auto_schedule,
+        intra_op_num_threads=intra_op_num_threads,
     )
     handler = type("BoundWebUIHandler", (WebUIHandler,), {"manager": manager})
     return ThreadingHTTPServer((host, port), handler)
@@ -284,16 +294,32 @@ def main(argv=None) -> int:
         "--auto-schedule", action="store_true",
         help="Enable batch-aware automatic model scheduling instead of arrival-order (FIFO) dispatch",
     )
+    parser.add_argument(
+        "--threads", type=int, default=None, metavar="N",
+        help=(
+            "ONNX Runtime intra-op threads (positive integer); omit for ORT automatic. "
+            "Values above the logical CPU count warn in yellow and start at the logical CPU count"
+        ),
+    )
     args = parser.parse_args(argv)
     warning = language_model_warning()
     if warning is not None:
         _write_red_stderr(warning)
+    try:
+        thread_resolution = resolve_intra_op_threads(args.threads)
+    except ValueError as exc:
+        raise SystemExit(f"Cannot start WebUI: {exc}") from exc
+    thread_warning = thread_clamp_warning(thread_resolution, "[WebUI]")
+    if thread_warning is not None:
+        for line in thread_warning:
+            _write_yellow_stderr(line)
     try:
         server = create_server(
             args.host, args.port, args.model_dir,
             finetuned_dir=args.finetuned_dir, default_model=args.model,
             workers=args.workers, resident_models=args.resident_models,
             concurrency=args.concurrency, auto_schedule=args.auto_schedule,
+            intra_op_num_threads=thread_resolution.effective,
         )
     except ValueError as exc:
         raise SystemExit(f"Cannot start WebUI: {exc}") from exc
@@ -309,7 +335,8 @@ def main(argv=None) -> int:
         f"WebUI listening on http://{args.host}:{args.port} "
         f"(concurrency={args.concurrency}, workers={args.workers}, "
         f"resident_models={args.resident_models}, "
-        f"auto_schedule={'on' if args.auto_schedule else 'off'}, warmup={warmup_seconds:.2f}s)",
+        f"auto_schedule={'on' if args.auto_schedule else 'off'}, "
+        f"threads={thread_resolution.log_value}, warmup={warmup_seconds:.2f}s)",
         flush=True,
     )
     try:
