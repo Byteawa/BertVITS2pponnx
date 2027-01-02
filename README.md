@@ -261,7 +261,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /` | 单页 WebUI |
-| `GET /api/health` | 可带 `?model=<ID>` 查询指定模型（不加载 ONNX）；返回 `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "concurrency", "workers", "resident_models", "loaded_models", "language_model": {"path", "status": "ok" | "missing" | "mismatch"}, "model_integrity": {"dir", "status": "ok" | "missing" | "mismatch", "missing": [...], "mismatches": [{"file", "path", "expected", "actual"}]}}`；未知或无效模型返回 400 |
+| `GET /api/health` | 可带 `?model=<ID>` 查询指定模型（不加载 ONNX）；返回 `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "concurrency", "workers", "resident_models", "auto_schedule", "intra_op_threads", "available_cpu_threads", "loaded_models", "language_model": {"path", "status": "ok" \| "missing" \| "mismatch"}, "model_integrity": {"dir", "status": "ok" \| "missing" \| "mismatch", "missing": [...], "mismatches": [{"file", "path", "expected", "actual"}]}}`；未知或无效模型返回 400 |
 | `GET /api/models` | `{"dir", "base_dir", "default", "active", "models": [...]}`：列出基础模型与 `finetuned/` 下所有子目录。每项含 `id`、`display_name`、`description`、`path`、`builtin`、`valid`、`missing`、`errors`、`warnings`、`sample_rate`、`speaker_count`、`speakers`（ID→名称）、`reference_audio_supported`、`metadata`、`reference_notice`；`active` 为最近一次调度的模型（未处理过请求则为 `default`） |
 | `GET /api/references` | `{"dir", "files": [{"name", "size"}]}`：列出 `references/` 目录下可用的参考音频（仅 `.wav`） |
 | `GET /api/reference?name=<文件名>` | 返回 `references/` 中对应 `.wav` 的原始字节；仅接受裸文件名，非 `.wav`、路径穿越或不存在返回 404 |
@@ -400,7 +400,7 @@ Path("speech.wav").write_bytes(speech.content)
 
 ## 回归测试
 
-纯标准库 `unittest`，不加载真实 ONNX、不联网，也不触碰 `models/` 与 `references/`（快速用例约 4 秒）：
+纯标准库 `unittest`，不加载真实 ONNX、不联网，也不触碰 `models/` 与 `references/`（快速用例约 5 秒）：
 
 ```bash
 python-3.13.10-embed-amd64/python.exe -m unittest discover -s tests -v

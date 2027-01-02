@@ -1,6 +1,6 @@
 # 未来计划（Roadmap）
 
-> 本文记录 BertVITS2pponnx 当前的已知缺口与后续优先级，依据代码现状整理；列出的都是**尚未实现**的事项。某项完成后，把验证记录补入 [VERIFICATION.md](VERIFICATION.md)，并同步 [README.md](README.md)。
+> 本文记录 BertVITS2pponnx 当前的已知缺口与后续优先级，依据代码现状整理；列出的为**尚未实现或未收尾**的事项，已完成的部分会在条目中标注（如 P2-4 的线程数）。某项完成后，把验证记录补入 [VERIFICATION.md](VERIFICATION.md)，并同步 [README.md](README.md)。
 
 ## 起点：已完成的基础设施
 

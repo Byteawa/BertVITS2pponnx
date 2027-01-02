@@ -261,7 +261,7 @@ Wrote workspace/out.wav: 166528 samples (3.78s audio) in 1.34s, RTF 0.35 (2.82x 
 | Method and path | Description |
 |---|---|
 | `GET /` | Single-page WebUI |
-| `GET /api/health` | Optional `?model=<ID>` to query a specific model (does not load ONNX); returns `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "concurrency", "workers", "resident_models", "loaded_models", "language_model": {"path", "status": "ok" | "missing" | "mismatch"}, "model_integrity": {"dir", "status": "ok" | "missing" | "mismatch", "missing": [...], "mismatches": [{"file", "path", "expected", "actual"}]}}`; unknown or invalid model returns 400 |
+| `GET /api/health` | Optional `?model=<ID>` to query a specific model (does not load ONNX); returns `{"model", "display_name", "model_dir", "sample_rate", "max_segment_chars", "reference_audio_supported", "reference_dir", "notice", "finetuned_dir", "available_models", "concurrency", "workers", "resident_models", "auto_schedule", "intra_op_threads", "available_cpu_threads", "loaded_models", "language_model": {"path", "status": "ok" \| "missing" \| "mismatch"}, "model_integrity": {"dir", "status": "ok" \| "missing" \| "mismatch", "missing": [...], "mismatches": [{"file", "path", "expected", "actual"}]}}`; unknown or invalid model returns 400 |
 | `GET /api/models` | `{"dir", "base_dir", "default", "active", "models": [...]}`: lists the base model and all subfolders under `finetuned/`. Each item has `id`, `display_name`, `description`, `path`, `builtin`, `valid`, `missing`, `errors`, `warnings`, `sample_rate`, `speaker_count`, `speakers` (ID→name), `reference_audio_supported`, `metadata`, `reference_notice`; `active` is the most recently scheduled model (`default` if no request was handled) |
 | `GET /api/references` | `{"dir", "files": [{"name", "size"}]}`: lists available reference audio under `references/` (`.wav` only) |
 | `GET /api/reference?name=<filename>` | Returns raw bytes of the corresponding `.wav` in `references/`; accepts a bare filename only; non-`.wav`, path traversal or missing file returns 404 |
@@ -400,7 +400,7 @@ Text
 
 ## Regression tests
 
-Pure standard-library `unittest`; no real ONNX loading, no network and no touching `models/` or `references/` (the fast suite takes about 4 seconds):
+Pure standard-library `unittest`; no real ONNX loading, no network and no touching `models/` or `references/` (the fast suite takes about 5 seconds):
 
 ```bash
 python-3.13.10-embed-amd64/python.exe -m unittest discover -s tests -v
@@ -408,7 +408,7 @@ python-3.13.10-embed-amd64/python.exe -m unittest discover -s tests -v
 
 Covers: ONNX integrity and model registry (throwaway fake shards: missing refuses startup / hash mismatch is warning-only / fine-tuned local overrides are not base-hashed), `/v1` protocol fields and bounds (defaults, unknown fields, weights and reference audio, `strict` mode), PyAV six-format encoding (magic, MIME, sample rate, duration), scheduling (injected fake synthesizer: default FIFO, blocked-head skip, `--auto-schedule` backlog/aging/liveness fallback, LRU eviction, concurrency limit and 429, load-failure wakeup, warmup), HTTP integration (ephemeral ports: `/v1/models`, 401/404/429, `/api/health`, `/api/synthesize`), reference audio auto-mount scanning and the >64 yellow warning, and the ONNX thread flag (parsing, excess clamping with bilingual warnings, flags on all three entry points, health fields).
 
-Real-model slow checks are skipped by default; enable them with `set BV2_RUN_SLOW=1` and run `python -m unittest tests.test_slow -v` (loads the base model and synthesizes "你好").
+Real-model slow checks are skipped by default; enable them with `set BV2_RUN_SLOW=1` and run `python -m unittest tests.test_slow -v` (loads the base model and synthesizes "你好", and verifies `--threads` is written to `SessionOptions`).
 
 ## Known limitations
 
