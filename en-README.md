@@ -14,7 +14,7 @@ A pure ONNX Runtime inference implementation of the parent project [BertVITS2pp]
 | `ttsserver/` | OpenAI-compatible `/v1` speech service (standard-library HTTP + PyAV encoding, reusing `WebUIModelManager` scheduling and ONNX checks): `GET /v1/models`, `POST /v1/audio/speech` |
 | `start_webui.bat` | One-click Windows WebUI launcher (default port `18080`, workers 2, concurrency 2; optional 1st/2nd/3rd arguments override them; `AUTO_SCHEDULE=1` enables auto scheduling) |
 | `start_api.bat` | One-click Windows OpenAI-compatible API launcher (default port `18000`; optional 1st/2nd/3rd/4th arguments override port, API key, workers, concurrency; `AUTO_SCHEDULE=1` enables auto scheduling; `REFERENCE_MODE=d\|a\|strict` selects the reference audio mode, default `d`) |
-| `tests/` | Pure standard-library `unittest` regression suite (no real ONNX loading, no network): integrity checks, `/v1` protocol, PyAV six-format encoding, scheduling, HTTP integration, reference audio mode; real-model slow checks skipped by default |
+| `tests/` | Pure standard-library `unittest` regression suite (no real ONNX loading, no network): integrity checks, `/v1` protocol, PyAV six-format encoding, scheduling, HTTP integration, reference audio mode, ONNX thread flag; real-model slow checks skipped by default |
 | `exporter/` | Export / alignment verification scripts that only run in the legacy torch environment |
 | `references/` | Local reference audio directory (WAV only): added audio files are ignored by `.gitignore`, only `README.md` tracked; can be added from the WebUI dropdown |
 | `workspace/` | Temporary outputs such as generated audio (not in git) |

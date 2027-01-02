@@ -14,7 +14,7 @@
 | `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP + PyAV 编码，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
 | `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 2，可选第 1/2/3 参数分别覆盖；支持 `AUTO_SCHEDULE=1` 开启自动调度） |
 | `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数；支持 `AUTO_SCHEDULE=1` 开启自动调度、`REFERENCE_MODE=d\|a\|strict` 设置参考音频模式，默认 `d`） |
-| `tests/` | 纯标准库 `unittest` 回归测试（不加载真实 ONNX、不联网）：完整性校验、`/v1` 协议、PyAV 六格式编码、并发调度、HTTP 集成、参考音频模式；真实模型慢测默认跳过 |
+| `tests/` | 纯标准库 `unittest` 回归测试（不加载真实 ONNX、不联网）：完整性校验、`/v1` 协议、PyAV 六格式编码、并发调度、HTTP 集成、参考音频模式、ONNX 线程数参数；真实模型慢测默认跳过 |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `references/` | 本地参考音频目录（仅 WAV）：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框添加 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
