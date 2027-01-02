@@ -8,7 +8,7 @@ import gc
 import threading
 import time
 from collections import Counter, OrderedDict, deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -312,6 +312,7 @@ class WebUIModelManager:
         resident_models: int = DEFAULT_RESIDENT_MODELS,
         concurrency: int = DEFAULT_CONCURRENCY,
         auto_schedule: bool = False,
+        synthesizer_factory: Callable[[Path], WebUISynthesizer] | None = None,
     ) -> None:
         if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
             raise ValueError(f"workers must be an integer between 1 and {MAX_WORKERS}, got {workers!r}")
@@ -338,6 +339,7 @@ class WebUIModelManager:
         self.resident_models = resident_models
         self.concurrency = concurrency
         self.auto_schedule = auto_schedule
+        self._synthesizer_factory = synthesizer_factory or WebUISynthesizer
         self._lock = threading.RLock()
         self._waiting: deque[_Job] = deque()
         self._models: OrderedDict[tuple[str, str], WebUISynthesizer] = OrderedDict()
@@ -450,7 +452,7 @@ class WebUIModelManager:
                 del evicted
                 gc.collect()
             try:
-                synthesizer = WebUISynthesizer(target[1])
+                synthesizer = self._synthesizer_factory(target[1])
             except Exception as exc:  # model failed to load: fail its queued jobs, keep serving others
                 self._fail_waiting_locked(target, exc)
                 return False

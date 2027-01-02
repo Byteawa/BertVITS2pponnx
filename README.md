@@ -14,6 +14,7 @@
 | `ttsserver/` | OpenAI 兼容 `/v1` 语音服务（标准库 HTTP + PyAV 编码，复用 `WebUIModelManager` 调度与 ONNX 校验）：`GET /v1/models`、`POST /v1/audio/speech` |
 | `start_webui.bat` | Windows 一键启动 WebUI（默认端口 `18080`、同时推理 2、并发 2，可选第 1/2/3 参数分别覆盖；支持 `AUTO_SCHEDULE=1` 开启自动调度） |
 | `start_api.bat` | Windows 一键启动 OpenAI 兼容 API（默认端口 `18000`、可选第 1/2/3/4 参数覆盖端口、API Key、同时推理数、并发数；支持 `AUTO_SCHEDULE=1` 开启自动调度、`REFERENCE_MODE=d\|a\|strict` 设置参考音频模式，默认 `d`） |
+| `tests/` | 纯标准库 `unittest` 回归测试（不加载真实 ONNX、不联网）：完整性校验、`/v1` 协议、PyAV 六格式编码、并发调度、HTTP 集成、参考音频模式；真实模型慢测默认跳过 |
 | `exporter/` | 仅旧 torch 环境运行的导出 / 对齐验证脚本 |
 | `references/` | 本地参考音频目录（仅 WAV）：放入的音频文件被 `.gitignore` 忽略，仅 `README.md` 入库；WebUI 可从下拉框添加 |
 | `workspace/` | 输出音频等临时产物（不进 git） |
@@ -392,6 +393,18 @@ Path("speech.wav").write_bytes(speech.content)
 - 长文本：`max_chars` 硬上限 `MAX_SEGMENT_CHARS = 75`（命令行/接口超过 75 直接报错），每段单独执行前端与 `enc_p → dp → flow → dec`，不会把长文本一次性压进上下文；各段按顺序逐段做前端与推理后再拼接，不会一次性预计算全部分段的前端特征。
 - 前后段停顿：句末边界用 `sentence_pause`，逗号/分号等用 `clause_pause`，最后一段不补停顿。
 - 随机性：`SynthOptions.seed` 默认 `20261225`，单次请求用一个 `np.random.default_rng(seed)` 依序生成 `noise_sdp` 与 `noise_z`；相同文本与参数输出逐样本一致，`seed=None` 退化为随机（Python API / HTTP / WebUI 可传 `null`）。
+
+## 回归测试
+
+纯标准库 `unittest`，不加载真实 ONNX、不联网，也不触碰 `models/` 与 `references/`（快速用例约 4 秒）：
+
+```bash
+python-3.13.10-embed-amd64/python.exe -m unittest discover -s tests -v
+```
+
+覆盖：ONNX 完整性校验与模型注册（临时目录假分片：缺失拒绝启动 / 哈希不符仅警告 / 微调本地覆盖不按基础哈希判定）、`/v1` 协议字段与边界（默认值、未知字段、权重与参考音频、`strict` 模式）、PyAV 六格式编码（文件头、MIME、采样率、时长）、并发调度（注入假合成器：默认 FIFO、队首阻塞跳过、`--auto-schedule` 的积压/老化/liveness 回退、LRU 驱逐、并发上限与 429、加载失败唤醒、预热）、HTTP 集成（临时端口：`/v1/models`、401/404/429、`/api/health`、`/api/synthesize`）、参考音频自动挂载扫描与 >64 黄色提示。
+
+真实模型慢测默认跳过，显式开启：先 `set BV2_RUN_SLOW=1`，再运行 `python-3.13.10-embed-amd64/python.exe -m unittest tests.test_slow -v`（加载基础模型并合成「你好」）。
 
 ## 已知限制
 

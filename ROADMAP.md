@@ -9,25 +9,25 @@
 - 有界并发与同时推理调度（`--concurrency` / `--workers` / `--resident-models`）、默认 FIFO 派发 + 可选 `--auto-schedule`、启动前 ONNX 预热
 - OpenAI 兼容 `/v1` 服务（PyAV 编码六格式，默认 mp3；非本机绑定强制 `--api-key`；`--reference-mode d|a|strict` 参考音频模式，自动模式把 `references/` 合格 WAV 挂载为 `base-<名称>` 别名）
 - WebUI 中英双语界面（顶栏 `中 / EN` 切换，选择持久化到 `localStorage`）
+- 内嵌环境可跑的 `unittest` 回归测试（`tests/`：完整性、`/v1` 协议、PyAV 六格式、并发调度、HTTP 集成、参考音频模式；真实模型慢测默认跳过）
 - 精确版本锁 [requirements.lock.txt](requirements.lock.txt)
 
 ## 推荐顺序
 
-> 当前状态：推理链路、WebUI、`/v1` 服务、并发调度、ONNX 校验、参考音频模式（`d|a|strict`）与依赖锁都已完成，**功能上够用，缺的是自动化回归测试和性能余量**。以下按「收益 / 成本」排序，编号对应下文条目。
+> 当前状态：推理链路、WebUI、`/v1` 服务、并发调度、ONNX 校验、参考音频模式（`d|a|strict`）、依赖锁与 `tests/` 回归测试都已完成，**功能上够用，下一步缺的是性能余量与发布工程化**。以下按「收益 / 成本」排序，编号对应下文条目。
 
 ### 第一梯队 · 先做（成本低、立刻受益）
 
-1. **内嵌回归测试（P1-2）**：目前只有 [VERIFICATION.md](VERIFICATION.md) 的手工记录，后续改量化、调度或协议都靠人肉回归。先补纯标准库 `unittest` 安全网（覆盖校验 / 协议 / 调度 / 参考模式），约 200–300 行；`WebUIModelManager` 只需留一个可注入 synthesizer 的 factory。
-2. **线程数 / providers 透传（P2-4）**：`OnnxSessions` 已支持 `intra_op_num_threads`，只差启动参数与实测；在纯 CPU 环境这是**成本最低的 RTF 优化点**。需要给出 `workers × threads` 的推荐组合，避免 CPU 核心超售。
+1. **线程数 / providers 透传（P2-4）**：`OnnxSessions` 已支持 `intra_op_num_threads`，只差启动参数与实测；在纯 CPU 环境这是**成本最低的 RTF 优化点**。需要给出 `workers × threads` 的推荐组合，避免 CPU 核心超售。
+2. **排队超时与取消（P1-3）**：长队列下浏览器断开或客户端超时会白占推理槽位；补等待超时与服务端取消，并用 `tests/` 的假合成器测试兜底计数与 liveness。
 3. **量化预研（P2-5 第一步）**：只做两件事——`bert.onnx`（915 MB、占总权重约 77%）的 FP16 与动态 int8，以及 `dec.onnx` 的 weight-normalization 折叠；固定文本 + 种子对比输出/RTF/体积。确认无显著退化后再谈变体加载与哈希表。`enc_p`/`flow`/`dec` 的 int8 与 `dp`/`reference_encoder` 的量化不进入第一梯队。
-4. **排队超时与取消（P1-3）**：长队列下浏览器断开或客户端超时会白占推理槽位；补等待超时与服务端取消，并用 P1-2 的假合成器测试兜底计数与 liveness。
 
 ### 第二梯队 · 按使用场景再做
 
-5. **WebUI 非本机强制鉴权（P1-1）**：只本机自用可维持启动红色警告；一旦需要局域网/公网访问，按 `ttsserver` 的方式补 `--api-key` 与前端密钥头。
-6. **微调模型参考音频挂载（P4-13）**：延续 `--reference-mode auto`，建议按 `finetuned/<ID>/references/` 归属挂载（避免「模型 × 音频」乘法与跨模型乱配），或加 `--reference-models` 显式选择。
-7. **微调一键导出（P4-9）**：与上条构成「微调 → 导出 → 挂载别名」闭环。
-8. **打包分发 + CI（P3-6 / P3-7）**：内嵌 Python + 模型的 Windows 打包脚本、离线分发清单（不联网下载）；CI 跑 `compileall`、`unittest` 与锁文件一致性检查。
+4. **WebUI 非本机强制鉴权（P1-1）**：只本机自用可维持启动红色警告；一旦需要局域网/公网访问，按 `ttsserver` 的方式补 `--api-key` 与前端密钥头。
+5. **微调模型参考音频挂载（P4-13）**：延续 `--reference-mode auto`，建议按 `finetuned/<ID>/references/` 归属挂载（避免「模型 × 音频」乘法与跨模型乱配），或加 `--reference-models` 显式选择。
+6. **微调一键导出（P4-9）**：与上条构成「微调 → 导出 → 挂载别名」闭环。
+7. **打包分发 + CI（P3-6 / P3-7）**：内嵌 Python + 模型的 Windows 打包脚本、离线分发清单（不联网下载）；CI 跑 `compileall`、`unittest` 与锁文件一致性检查。
 
 ### 第三梯队 · 暂缓 / 等条件成熟
 
@@ -37,7 +37,7 @@
 
 ### 建议节奏
 
-- **M1**：P1-2 回归测试 → P2-4 线程数透传与基准 → P2-5 bert/dec 量化预研 → P1-3 排队超时取消。
+- **M1**：P2-4 线程数透传与基准 → P1-3 排队超时取消 → P2-5 bert/dec 量化预研。
 - **M2**：P1-1 WebUI 鉴权 → P4-13 微调参考音频挂载 → P4-9 微调导出脚本。
 - **M3**：P3-6 / P3-7 打包分发与 CI → 其余按需求。
 
@@ -47,18 +47,6 @@
 - **现状**：`ttswebui` 无 `--api-key`、无请求鉴权；绑定 `0.0.0.0` 等非本机地址时只在启动终端打印红色警告（[README.md](README.md) 有安全提示），不阻止启动。
 - **方案**：新增可选 `--api-key`，绑定非本机地址且未提供 key 时拒绝启动；所有页面与 `/api/*` 校验 `Authorization: Bearer <key>`（恒定时间比较）；前端提供密钥输入（URL `?key=` 或弹窗 + `sessionStorage`）并为所有 fetch 注入请求头，与 `ttsserver` 行为一致。
 - **验收**：非本机无 key 拒绝启动；有 key 可正常打开页面并合成；无/错 key 返回 401；本机默认免鉴权行为不变。
-
-### 2. 内嵌环境可跑的自动化回归测试
-- **现状**：只有 [VERIFICATION.md](VERIFICATION.md) 记录的手工实测；内嵌环境无 pytest，也不含回归脚本。
-- **方案**：新增 `tests/`，纯标准库 `unittest`，一条命令 `python-3.13.10-embed-amd64/python.exe -m unittest discover -s tests -v` 运行，不新增依赖。分层覆盖：
-  - 完整性校验（临时目录造 6 个假 ONNX：缺失拒绝 / 单字节篡改仅警告 / 微调本地覆盖不按基础哈希判定）
-  - `/v1` 协议字段（默认值、边界、未知字段拒绝、权重与参考音频校验、错误体结构）
-  - PyAV 六格式编码（容器头、mime、采样率、时长近似）
-  - 并发调度（注入假 synthesizer 绕过 ORT：并发上限、自动排队、LRU 驱逐、默认 FIFO 与队首阻塞跳过、`--auto-schedule` 的积压阈值/等待加权/liveness 回退、异常唤醒）
-  - HTTP 集成（临时端口：health 字段、401 / 404 / 429、`/v1/models` 结构）
-  - 真实推理慢测默认跳过，`-m slow` 显式开启
-- **唯一生产代码改动**：给 `WebUIModelManager._dispatch_locked` 构造 `WebUISynthesizer` 处留可注入 factory（约 2–3 行）。
-- **验收**：快速测试全绿、不联网、不触碰真实 `models/` 与 `references/`；完成后更新 [VERIFICATION.md](VERIFICATION.md)。
 
 ### 3. 排队超时与服务端取消
 - **现状**：并发满直接 429；已入队请求无等待超时、无取消接口；浏览器断开后服务端仍会把当前合成跑完。

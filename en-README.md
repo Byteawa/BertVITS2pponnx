@@ -14,6 +14,7 @@ A pure ONNX Runtime inference implementation of the parent project [BertVITS2pp]
 | `ttsserver/` | OpenAI-compatible `/v1` speech service (standard-library HTTP + PyAV encoding, reusing `WebUIModelManager` scheduling and ONNX checks): `GET /v1/models`, `POST /v1/audio/speech` |
 | `start_webui.bat` | One-click Windows WebUI launcher (default port `18080`, workers 2, concurrency 2; optional 1st/2nd/3rd arguments override them; `AUTO_SCHEDULE=1` enables auto scheduling) |
 | `start_api.bat` | One-click Windows OpenAI-compatible API launcher (default port `18000`; optional 1st/2nd/3rd/4th arguments override port, API key, workers, concurrency; `AUTO_SCHEDULE=1` enables auto scheduling; `REFERENCE_MODE=d\|a\|strict` selects the reference audio mode, default `d`) |
+| `tests/` | Pure standard-library `unittest` regression suite (no real ONNX loading, no network): integrity checks, `/v1` protocol, PyAV six-format encoding, scheduling, HTTP integration, reference audio mode; real-model slow checks skipped by default |
 | `exporter/` | Export / alignment verification scripts that only run in the legacy torch environment |
 | `references/` | Local reference audio directory (WAV only): added audio files are ignored by `.gitignore`, only `README.md` tracked; can be added from the WebUI dropdown |
 | `workspace/` | Temporary outputs such as generated audio (not in git) |
@@ -392,6 +393,18 @@ Text
 - Long text: hard `max_chars` limit `MAX_SEGMENT_CHARS = 75` (CLI/API reject >75); each segment runs the frontend and `enc_p → dp → flow → dec` independently instead of pushing long text into context at once; segments are processed sequentially and then stitched, without precomputing all frontend features upfront.
 - Inter-segment pauses: `sentence_pause` at sentence ends, `clause_pause` at commas/semicolons, none after the last segment.
 - Randomness: `SynthOptions.seed` defaults to `20261225`; each request uses one `np.random.default_rng(seed)` to generate `noise_sdp` and `noise_z` in order; identical text and parameters reproduce sample-for-sample, while `seed=None` degrades to random (Python API / HTTP / WebUI can pass `null`).
+
+## Regression tests
+
+Pure standard-library `unittest`; no real ONNX loading, no network and no touching `models/` or `references/` (the fast suite takes about 4 seconds):
+
+```bash
+python-3.13.10-embed-amd64/python.exe -m unittest discover -s tests -v
+```
+
+Covers: ONNX integrity and model registry (throwaway fake shards: missing refuses startup / hash mismatch is warning-only / fine-tuned local overrides are not base-hashed), `/v1` protocol fields and bounds (defaults, unknown fields, weights and reference audio, `strict` mode), PyAV six-format encoding (magic, MIME, sample rate, duration), scheduling (injected fake synthesizer: default FIFO, blocked-head skip, `--auto-schedule` backlog/aging/liveness fallback, LRU eviction, concurrency limit and 429, load-failure wakeup, warmup), HTTP integration (ephemeral ports: `/v1/models`, 401/404/429, `/api/health`, `/api/synthesize`), reference audio auto-mount scanning and the >64 yellow warning.
+
+Real-model slow checks are skipped by default; enable them with `set BV2_RUN_SLOW=1` and run `python -m unittest tests.test_slow -v` (loads the base model and synthesizes "你好").
 
 ## Known limitations
 
